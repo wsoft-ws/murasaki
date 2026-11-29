@@ -368,10 +368,15 @@ public sealed class DelegateValue : AliceValue
 
     public AliceValue Invoke(Interpreter interpreter, CallArguments args)
     {
-        AliceValue result = AliceValue.Void;
-        foreach (var f in Functions)
+        var functions = Functions;
+        if (functions.Count == 1)
         {
-            result = f.Invoke(interpreter, args);
+            return functions[0].Invoke(interpreter, args);
+        }
+        AliceValue result = AliceValue.Void;
+        for (int i = 0; i < functions.Count; i++)
+        {
+            result = functions[i].Invoke(interpreter, args);
         }
         return result;
     }

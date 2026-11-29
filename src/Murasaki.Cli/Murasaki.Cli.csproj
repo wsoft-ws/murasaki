@@ -5,7 +5,7 @@
     <AssemblyName>murasaki</AssemblyName>
     <PackageId>Murasaki.Cli</PackageId>
     <RootNamespace>Murasaki.Cli</RootNamespace>
-    <Description>murasaki - AliceScript のコマンドラインインタプリタ</Description>
+    <Description>murasaki - AliceScript のコンパイラ・実行環境 (コマンドライン)</Description>
     <InvariantGlobalization>false</InvariantGlobalization>
   </PropertyGroup>
 

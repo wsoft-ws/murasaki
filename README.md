@@ -1,10 +1,11 @@
 # murasaki
 
-The next generation AliceScript interpreter
+The next generation AliceScript compiler
 
 murasaki は、C# と [ANTLR4](https://www.antlr.org/) で実装された [AliceScript](https://docs.wsoft.ws/products/alice/) の言語処理系です。
 AliceScript の公式処理系である [Losetta](https://github.com/WSOFT-Project/Losetta) の文法と振る舞い (エラーコード、組み込み関数の名前など) を参考に、
-文法を ANTLR4 の形式文法として定義し直し、抽象構文木を評価するインタプリタとして実装しています。
+文法を ANTLR4 の形式文法として定義し直し、スクリプトを .NET の IL (中間言語) にコンパイルして実行する処理系として実装しています。
+コンパイルしたスクリプトは、`dotnet` コマンドで実行できるアセンブリ (`.dll`) として保存することもできます。
 
 ```cs
 print("Hello, World!");
@@ -16,11 +17,12 @@ print($"こんにちは、{name}さん！");
 ## 特徴
 
 - 文法を ANTLR4 で定義 ([`AliceScriptLexer.g4`](src/Murasaki.Core/Grammar/AliceScriptLexer.g4) / [`AliceScriptParser.g4`](src/Murasaki.Core/Grammar/AliceScriptParser.g4))
-- 構文木を抽象構文木 (AST) に変換してから実行する、木構造インタプリタ
+- 抽象構文木 (AST) を .NET の IL にコンパイルして実行 (JIT コンパイラによってネイティブコードになります)
+- コンパイルしたスクリプトを、`dotnet` コマンドで実行できるアセンブリとして保存可能 (`murasaki -o`)
 - Losetta と同じエラーコード (`COULDNT_FIND_VARIABLE(0x004)` など) と日本語のエラーメッセージ
 - 識別子の大文字・小文字を区別しない、型付き変数、null 許容型、`var` の型推論など、Losetta の言語仕様に準拠
 - `Alice.Math`、`Alice.IO`、`Alice.Regex` などの名前空間に、Losetta 互換の名前で標準ライブラリを提供
-- C# から簡単に組み込める API (`Interpreter.Execute`、`Interpreter.Call`、`RegisterFunction` など)
+- C# から簡単に組み込める API (`Interpreter.Execute`、`Interpreter.Call`、`RegisterFunction` など。`Execute` もコンパイルして実行します)
 - REPL (対話型実行モード) を搭載
 
 ## 必要なもの
@@ -36,11 +38,15 @@ dotnet test
 ```
 
 ```sh
-# スクリプトファイルを実行
+# スクリプトファイルをコンパイルして実行
 dotnet run --project src/Murasaki.Cli -- samples/fizzbuzz.alice
 
-# コードを直接実行
+# コードを直接コンパイルして実行
 dotnet run --project src/Murasaki.Cli -- -e 'print("Hello");'
+
+# スクリプトを .NET のアセンブリにコンパイルして保存し、dotnet で実行
+dotnet run --project src/Murasaki.Cli -- -o out/fizzbuzz.dll samples/fizzbuzz.alice
+dotnet out/fizzbuzz.dll
 
 # REPL を起動
 dotnet run --project src/Murasaki.Cli
@@ -50,11 +56,29 @@ dotnet run --project src/Murasaki.Cli
 
 | オプション | 説明 |
 |-|-|
-| `murasaki <file> [args...]` | スクリプトファイルを実行します。`args` は `Alice.Environment.env_commandlineargs()` で取得できます |
-| `murasaki -e <code>` | 指定したコードを実行します |
+| `murasaki <file> [args...]` | スクリプトファイルをコンパイルして実行します。`args` は `Alice.Environment.env_commandlineargs()` で取得できます |
+| `murasaki -e <code>` | 指定したコードをコンパイルして実行します |
+| `murasaki -o <out.dll> <file>` | スクリプトファイルを .NET のアセンブリにコンパイルして保存します (実行はしません) |
+| `murasaki -o <out.dll> -e <code>` | 指定したコードを .NET のアセンブリにコンパイルして保存します |
 | `murasaki` | REPL を起動します (標準入力がリダイレクトされている場合は、標準入力をスクリプトとして実行します) |
 | `murasaki -i` | 標準入力がリダイレクトされていても REPL を起動します |
 | `murasaki -v` | バージョンを表示します |
+
+オプションはスクリプトファイルより前に指定してください (ファイルより後ろの引数はスクリプトに渡されます)。
+
+### コンパイルしたスクリプトの保存
+
+`-o` (`--output`) を指定すると、スクリプトを実行せずに .NET のアセンブリとして保存します。
+出力先のディレクトリには、次のファイルが作られます。
+
+| ファイル | 説明 |
+|-|-|
+| `<name>.dll` | コンパイルしたスクリプト (エントリポイントを持つアセンブリ) |
+| `<name>.runtimeconfig.json` | `dotnet` コマンドで実行するための設定 |
+| `Murasaki.Core.dll`、`Antlr4.Runtime.Standard.dll` | 実行時に必要な murasaki のランタイム (値・標準ライブラリなど) |
+
+`dotnet <name>.dll [args...]` で実行できます (実行には .NET ランタイム 10.0 以降が必要です)。
+スクリプトの中の `include` / `import` は、実行時にコンパイル元のスクリプトのディレクトリを基準にファイルを読み込みます。
 
 ## プロジェクトの構成
 
@@ -63,10 +87,12 @@ src/Murasaki.Core/            言語処理系本体 (ライブラリ)
   Grammar/                    ANTLR4 の字句文法・構文文法
   Parsing/                    前処理・構文解析・抽象構文木の構築
   Ast/                        抽象構文木のノード
-  Runtime/                    値・型・スコープ・評価器
+  Compiler/                   抽象構文木から IL を生成するコンパイラ
+  Runtime/                    値・型・スコープ、コンパイル済みコードから呼び出される実行時ヘルパー
   Library/                    標準ライブラリ (Alice, Alice.Math, Alice.IO など)
+  Hosting/                    コマンドラインから実行するための補助機能
   Interpreter.cs              公開 API
-src/Murasaki.Cli/             コマンドラインインタプリタ (murasaki コマンド)
+src/Murasaki.Cli/             コマンドライン (murasaki コマンド)
 tests/Murasaki.Tests/         テスト (xUnit)
   Scripts/                    *.alice を実行し、*.out と出力を比較するスクリプトテスト
 samples/                      サンプルスクリプト
@@ -78,7 +104,21 @@ samples/                      サンプルスクリプト
 2. **字句解析・構文解析** (ANTLR4): `AliceScriptLexer` / `AliceScriptParser` で構文木を作ります。
    `}` とファイル終端の直前には仮想的な `;` が挿入されるため、ブロックの最後の文の `;` は省略できます。
 3. **AST の構築** (`AstBuilder`): 構文木を、文字列のエスケープや文字列補間を解決した抽象構文木に変換します。
-4. **評価** (`Evaluator`): 抽象構文木を直接たどって実行します。
+4. **名前の解析** (`Binder`): スコープの構造を解析し、変数を静的に解決できるかどうか、ラムダ式に捕捉される変数はどれかを決定します。
+5. **IL の生成** (`CodeGen`): 抽象構文木から IL を生成し、`PersistedAssemblyBuilder` でアセンブリにします。
+6. **実行**: 生成したアセンブリをメモリに読み込んで実行します (`-o` の場合はファイルに保存します)。
+
+### コンパイルの方式
+
+AliceScript は動的型付けの言語のため、値は実行時も `AliceValue` として扱い、演算や関数呼び出しは
+実行時ヘルパー (`RuntimeOps`) に委譲します。コンパイルによって、構文木をたどる処理や、変数を名前で検索する処理がなくなります。
+
+- AliceScript の関数・メソッド・ラムダ式は、それぞれ1つの静的メソッド `static AliceValue M(Frame)` になります。
+- 関数の中の変数は、コンパイル時に解決して IL のローカル変数に置きます。ラムダ式に捕捉される変数は、スコープごとの配列に置いて共有します。
+- トップレベルの変数・関数、名前空間のメンバー、インスタンスのフィールドなど、静的に解決できない名前は実行時に解決します。
+  解決結果は名前を参照する場所ごとにキャッシュされ、名前の定義が変わるまで再利用されます (`NameSite`)。
+- `if`・`while`・`for`・`switch`・`try` などの制御構文は、IL の分岐命令と例外処理ブロックになります。
+- エラーが発生した位置と呼び出し履歴は、関数ごとの例外フィルターで記録します。
 
 ## C# からの利用
 
@@ -101,6 +141,17 @@ interpreter.Execute("""
 // AliceScript の関数を C# から呼び出す
 AliceValue result = interpreter.Call("add", 1, 2);       // 3
 AliceValue value = interpreter.Evaluate("twice(21)");    // 42
+```
+
+スクリプトを IL にコンパイルするだけの API もあります。
+
+```cs
+using Murasaki.Compiler;
+using Murasaki.Parsing;
+
+var parsed = ScriptParser.Parse(Interpreter.ReadSource("hello.alice"), "hello.alice");
+byte[] image = ScriptCompiler.CompileToImage(parsed);                   // アセンブリのバイト列
+ScriptCompiler.SaveExecutable(parsed, "out/hello.dll", "hello.alice");  // dotnet で実行できる形で保存
 ```
 
 `InterpreterOptions` で入出力先を差し替えたり、ファイルや環境変数にアクセスする API (`Alice.IO`、`Alice.Environment`) を無効にしたりできます。
