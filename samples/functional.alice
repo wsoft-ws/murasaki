@@ -1,0 +1,21 @@
+// murasaki samples/functional.alice - ラムダ式と配列の関数型メソッド
+var people = [
+    ["name": "アリス", "age": 17],
+    ["name": "ボブ", "age": 25],
+    ["name": "キャロル", "age": 32],
+];
+
+var adults = people.Where(p => p["age"] >= 20).Select(p => p["name"]);
+print("成人: " + adults.Join("、"));
+
+var total = people.Select(p => p["age"]).Sum();
+print($"年齢の合計: {total}");
+
+function compose(f, g) {
+    return (x) => g(f(x));
+}
+var addThenDouble = compose(x => x + 1, x => x * 2);
+print(addThenDouble(5));
+
+using Alice.Math;
+print([1, 4, 9, 16].Select(x => Math_Sqrt(x)));

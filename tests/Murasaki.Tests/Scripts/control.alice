@@ -1,0 +1,133 @@
+// if / elif / else
+function classify(n) {
+    if (n < 0) {
+        return "負";
+    } elif (n == 0) {
+        return "零";
+    } else if (n < 10) {
+        return "小";
+    } else {
+        return "大";
+    }
+}
+print(classify(-5) + classify(0) + classify(3) + classify(99));
+
+// 波括弧のない if
+var x = 5;
+if (x > 3) print("x > 3");
+
+// while と break / continue
+var i = 0;
+var odd = [];
+while (true) {
+    i++;
+    if (i > 10) break;
+    if (i % 2 == 0) continue;
+    odd.Add(i);
+}
+print(odd);
+
+// do-while
+var j = 0;
+do {
+    j += 3;
+} while (j < 10);
+print(j);
+
+// for
+var squares = [];
+for (var k = 1; k <= 5; k++) {
+    squares.Add(k * k);
+}
+print(squares);
+for (var a = 0, b = 10; a < b; a += 3, b -= 3) {
+    write(a + ":" + b + " ");
+}
+print();
+
+// foreach
+foreach (var ch in "あいう") {
+    write(ch + "|");
+}
+print();
+for (var item in [1, 2, 3]) {
+    write(item * 10 + " ");
+}
+print();
+foreach (number v : [4, 5]) {
+    write(v + " ");
+}
+print();
+
+// 入れ子のループと break
+var found = "";
+foreach (var r in [1, 2, 3]) {
+    foreach (var c in [1, 2, 3]) {
+        if (r * c == 6) {
+            found = $"{r}x{c}";
+            break;
+        }
+    }
+    if (found != "") break;
+}
+print(found);
+
+// switch
+function dayName(d) {
+    switch (d) {
+        case 0:
+            return "日";
+        case 6:
+            return "土";
+        case 1:
+        case 2:
+        case 3:
+        case 4:
+        case 5: {
+            return "平日";
+        }
+        default:
+            return "不明";
+    }
+}
+print(dayName(0) + dayName(3) + dayName(6) + dayName(9));
+
+function describe(v) {
+    var result = "";
+    switch (v) {
+        case "a":
+            result = "エー";
+            break;
+        case "b":
+            result = "ビー";
+            break;
+        default:
+            result = "その他";
+            break;
+    }
+    return result;
+}
+print(describe("a") + describe("b") + describe("z"));
+
+// switch の中の continue はループに作用する
+var picked = [];
+foreach (var n in [1, 2, 3, 4]) {
+    switch (n % 2) {
+        case 0:
+            continue;
+        default:
+            picked.Add(n);
+            break;
+    }
+}
+print(picked);
+
+// ブロックスコープ
+{
+    var inner = "ブロック内";
+    print(inner);
+}
+{
+    var inner = "別のブロック";
+    print(inner);
+}

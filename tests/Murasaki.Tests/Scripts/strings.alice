@@ -1,0 +1,67 @@
+var s = "Hello, AliceScript!";
+print(s.Length);
+print(s.ToUpper());
+print(s.ToLower());
+print(s.Substring(7));
+print(s.Substring(7, 5));
+print(s.IndexOf("Alice"));
+print(s.Contains("Script"));
+print(s.StartsWith("Hello"));
+print(s.EndsWith("?"));
+print(s.Replace("Hello", "Goodbye"));
+print(s.Split(", "));
+print("a,b,,c".Split(","));
+print("  trim me  ".Trim() + "|");
+print("xxabcxx".Trim("x"));
+print("7".PadLeft(3, "0"));
+print("ab".PadRight(4, "-") + "|");
+print("mid".PadCenter(7, "*"));
+print("ab".Repeat(3));
+print(", ".Join(["a", "b", "c"]));
+print("{0} + {1} = {2}".Format(1, 2, 3));
+print(string_format("{0:F2}", 3.14159));
+print("abc".Reverse());
+print(s[0] + s[^1]);
+print("line1\nline2".SplitLines());
+
+// エスケープシーケンス
+print("tab:\t|");
+print("quote:\" single:\'");
+print("backslash:\\");
+print("unicode:\u3042\x41");
+print('シングルクオートも文字列です');
+print(@"C:\Users\alice");
+print(@"""quoted""");
+
+// 文字列補間
+var name = "アリス";
+var age = 17;
+print($"{name}は{age}歳です");
+print($"来年は{age + 1}歳");
+print($"{name.Length}文字、大文字: {"abc".ToUpper()}");
+print($"波括弧: \{ と {{ }}");
+print($"入れ子: {$"[{age * 2}]"}");
+
+// 書式指定つきの print
+print("{0}は{1}が好き", name, "りんご");
+
+// バイト列
+var data = u8"あいう";
+print(data.Length);
+print(data.ToString());
+print(data[0]);
+print("ABC".GetBytes().ToBase64());
+
+// 正規表現
+using Alice.Regex;
+print(regex_ismatch("abc123", "[0-9]+"));
+print(regex_replace("a1b2c3", "[0-9]", "#"));
+print("2024-01-15".Matches("[0-9]+"));
+print("photo.png".Like("*.png"));
+
+// 文字列の比較・変換
+print("abc" == "abc");
+print("abc".Equals("ABC", true));
+print("123" as number * 2);
+print(42.ToString() + "!");
+print(3.14159.ToString("F2"));

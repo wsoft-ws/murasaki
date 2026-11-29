@@ -1,0 +1,15 @@
+// murasaki samples/fizzbuzz.alice
+function fizzbuzz(number n) {
+    if (n % 15 == 0) {
+        return "FizzBuzz";
+    } elif (n % 3 == 0) {
+        return "Fizz";
+    } elif (n % 5 == 0) {
+        return "Buzz";
+    }
+    return n as string;
+}
+
+for (var i = 1; i <= 30; i++) {
+    print(fizzbuzz(i));
+}

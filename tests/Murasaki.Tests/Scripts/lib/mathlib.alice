@@ -1,0 +1,2 @@
+function cube(x) { return x * x * x; }
+var LIB_NAME = "mathlib";

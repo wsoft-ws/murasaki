@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Murasaki</RootNamespace>
+    <Description>murasaki - The next generation AliceScript interpreter</Description>
+    <!-- ANTLR が生成するコードの警告は抑制します -->
+    <NoWarn>$(NoWarn);CS3021;CS8981</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Antlr4.Runtime.Standard" Version="4.13.1" />
+    <PackageReference Include="Antlr4BuildTasks" Version="13.0.0" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Antlr4 Include="Grammar/AliceScriptLexer.g4">
+      <Package>Murasaki.Parsing.Generated</Package>
+      <Listener>false</Listener>
+      <Visitor>false</Visitor>
+    </Antlr4>
+    <Antlr4 Include="Grammar/AliceScriptParser.g4">
+      <Package>Murasaki.Parsing.Generated</Package>
+      <Listener>false</Listener>
+      <Visitor>true</Visitor>
+    </Antlr4>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Murasaki.Tests" />
+  </ItemGroup>
+
+</Project>

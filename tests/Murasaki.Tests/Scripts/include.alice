@@ -1,0 +1,4 @@
+import("lib/mathlib.alice");
+import("lib/mathlib.alice"); // 2回目の import は無視される
+print(cube(3));
+print(LIB_NAME);

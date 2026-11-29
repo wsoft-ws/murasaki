@@ -1,0 +1,47 @@
+#define DEBUG
+#define FEATURE_X
+
+#if DEBUG
+print("DEBUG が定義されています");
+#else
+print("DEBUG は未定義です");
+#endif
+
+#if RELEASE
+print("RELEASE");
+#elif FEATURE_X
+print("FEATURE_X");
+#endif
+
+#if !RELEASE && DEBUG
+print("複合条件");
+#endif
+
+#undef DEBUG
+#if DEBUG
+print("表示されない");
+#endif
+
+// var なしで変数を定義できるようにする
+#unneed_var enable
+auto = "var なしで定義";
+print(auto);
+
+// 型推論を無効にする
+#type_inference disable
+var loose = 1;
+loose = "文字列も代入できる";
+print(loose);
+
+// switch のフォールスルーを許可する
+#fall_through enable
+switch (1) {
+    case 1:
+        print("case 1");
+    case 2:
+        print("case 2 (フォールスルー)");
+        break;
+    case 3:
+        print("表示されない");
+        break;
+}

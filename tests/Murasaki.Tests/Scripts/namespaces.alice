@@ -1,0 +1,32 @@
+// 名前空間の定義
+namespace MyApp.Utils {
+    function Twice(x) { return x * 2; }
+    var Version = "1.0";
+    class Helper {
+        function Hello() { return "Helper.Hello"; }
+    }
+}
+
+print(MyApp.Utils.Twice(21));
+print(MyApp.Utils.Version);
+var h = new MyApp.Utils.Helper();
+print(h.Hello());
+
+// using
+using MyApp.Utils;
+print(Twice(5));
+
+// 組み込みの名前空間
+print(Alice.Math.Math_Floor(3.7));
+using Alice.Math;
+print(Math_Round(2.5));
+print(Math_Round(3.14159, 2));
+print(Math_Pow(2, 10));
+print(Math_Abs(-7));
+print(Math_Max(3, 9, 4));
+print(Math_IsPrime(97));
+print(Math_Factorial(5));
+print(Math_Floor(Math_PI * 100) / 100);
+
+using Alice.Environment;
+print(env_lang_name());

@@ -1,0 +1,16 @@
+何かがおかしい
+25
+USER_DEFINED
+1000: 独自のエラー
+AMBIGUOUS_IDENTIFIER(0x04d): 例外オブジェクト
+範囲外: INDEX_OUT_OF_RANGE
+COULDNT_FIND_VARIABLE
+コード1を処理
+その他のエラーを処理: 2
+finally 実行
+try から return
+内側で捕捉: 内側
+外側で捕捉: 外側へ
+深いところのエラー
+変数なしの catch
+ASSERTION_ERROR: 計算が合わない

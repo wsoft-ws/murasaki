@@ -1,0 +1,16 @@
+write("名前は？ ");
+var name = read();
+print($"こんにちは、{name}さん！");
+
+using Alice.IO;
+var dir = path_combine(path_get_temppath(), "murasaki-test-" + Alice.Random.guid_new_text());
+directory_create(dir);
+var file = path_combine(dir, "hello.txt");
+file_write_text(file, "1行目\n");
+file_append_text(file, "2行目");
+print(file_exists(file));
+print(file_read_text(file).SplitLines());
+print(path_get_filename(file));
+print(path_get_extension(file));
+directory_delete(dir);
+print(directory_exists(dir));

@@ -1,0 +1,96 @@
+// throw と catch
+try {
+    throw "何かがおかしい";
+} catch (e) {
+    print(e.Message);
+    print(e.ErrorCode);
+    print(e.Error);
+}
+
+// エラーコードつきの throw
+try {
+    throw("独自のエラー", 1000);
+} catch (e) {
+    print($"{e.ErrorCode}: {e.Message}");
+}
+
+// 例外オブジェクト
+try {
+    throw new Exception("例外オブジェクト", 77);
+} catch (e) {
+    print(e);
+}
+
+// 実行時エラーも catch できる
+try {
+    var arr = [1, 2, 3];
+    print(arr[10]);
+} catch (e) {
+    print("範囲外: " + e.Error);
+}
+try {
+    print(notDefined);
+} catch (e) {
+    print(e.Error);
+}
+
+// when による条件
+function risky(code) {
+    throw("エラー", code);
+}
+foreach (var code in [1, 2]) {
+    try {
+        risky(code);
+    } catch (e) when (e.ErrorCode == 1) {
+        print("コード1を処理");
+    } catch (e) {
+        print("その他のエラーを処理: " + e.ErrorCode);
+    }
+}
+
+// finally は必ず実行される
+function withFinally() {
+    try {
+        return "try から return";
+    } finally {
+        print("finally 実行");
+    }
+}
+print(withFinally());
+
+// 入れ子の try と再スロー
+try {
+    try {
+        throw "内側";
+    } catch (e) {
+        print("内側で捕捉: " + e.Message);
+        throw "外側へ";
+    }
+} catch (e) {
+    print("外側で捕捉: " + e.Message);
+}
+
+// 関数をまたいだ例外
+function level3() { throw "深いところのエラー"; }
+function level2() { level3(); }
+function level1() { level2(); }
+try {
+    level1();
+} catch (e) {
+    print(e.Message);
+}
+
+// catch の変数を省略
+try {
+    throw "x";
+} catch {
+    print("変数なしの catch");
+}
+
+// アサーション
+using Alice.Diagnostics;
+try {
+    assert(1 + 1 == 3, "計算が合わない");
+} catch (e) {
+    print(e.Error + ": " + e.Message);
+}
