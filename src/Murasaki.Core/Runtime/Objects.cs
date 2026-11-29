@@ -32,8 +32,11 @@ public sealed class ClassDefinition
 
     public AliceType Type { get; }
 
-    /// <summary>フィールドの宣言 (継承元のものは含みません)</summary>
-    public List<VariableDeclaration> Fields { get; } = new();
+    /// <summary>フィールドを初期化する関数 (継承元のものは含みません)</summary>
+    public UserFunction? FieldInitializer { get; set; }
+
+    /// <summary>readonly・const のフィールドの名前 (継承元のものは含みません)</summary>
+    public List<string> ReadonlyFields { get; } = new();
 
     /// <summary>メソッド (継承元のものを含みます)</summary>
     public Dictionary<string, UserFunction> Methods { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -51,9 +54,12 @@ public sealed class ClassDefinition
         return false;
     }
 
+    private IReadOnlyList<ClassDefinition>? m_hierarchy;
+
     /// <summary>基底クラスから順に、このクラスまでの継承階層を返します</summary>
-    public IEnumerable<ClassDefinition> Hierarchy()
+    public IReadOnlyList<ClassDefinition> Hierarchy()
     {
+        if (m_hierarchy is not null) return m_hierarchy;
         var visited = new HashSet<ClassDefinition>();
         var result = new List<ClassDefinition>();
         void Visit(ClassDefinition c)
@@ -63,7 +69,7 @@ public sealed class ClassDefinition
             result.Add(c);
         }
         Visit(this);
-        return result;
+        return m_hierarchy = result;
     }
 
     public override string ToString() => FullName;

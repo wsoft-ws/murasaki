@@ -188,7 +188,7 @@ internal static class CommonMembers
         interp.RegisterMember(ValueKind.Type, StandardLibrary.Fn("Activate", 0, -1, ctx =>
         {
             var type = ((TypeValue)ctx.This).Type;
-            if (type.Class is not null) return ctx.Interpreter.Evaluator.Instantiate(type.Class, new CallArguments(ctx.Arguments.Values));
+            if (type.Class is not null) return RuntimeOps.Instantiate(ctx.Interpreter, type.Class, new CallArguments(ctx.Arguments.Values));
             if (type.Constructor is not null) return type.Constructor.Invoke(ctx.Interpreter, new CallArguments(ctx.Arguments.Values));
             return type.Kind switch
             {

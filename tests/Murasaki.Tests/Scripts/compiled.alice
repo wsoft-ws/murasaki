@@ -1,0 +1,204 @@
+// コンパイラの様々な経路を確認するスクリプト
+
+// クロージャとスコープ
+function outer() {
+    var x = 1;
+    var fs = [];
+    for (var i = 0; i < 3; i++) {
+        var j = i * 10;
+        fs.Add(() => x + j + i);
+    }
+    x = 100;
+    foreach (var f in fs) print(f());
+    function inner() { return x * 2; }
+    print(inner());
+    var rec = n => n <= 0 ? 0 : n + rec(n - 1);
+    print(rec(10));
+    return () => { x++; return x; };
+}
+var g = outer();
+print(g());
+print(g());
+function deepCapture() { var v = "deep"; return () => () => () => v; }
+print(deepCapture()()()());
+
+// ブロックとループ
+{ var b1 = 1; { var b2 = b1 + 1; print(b2); } }
+var total = 0;
+for (var k = 0; k < 5; k++) { var sq = k * k; total += sq; }
+print(total);
+var s = 0;
+var n2 = 10;
+while (n2 > 0) { n2--; if (n2 % 2 == 0) continue; s += n2; if (s > 20) break; }
+print(s);
+do { s -= 3; } while (s > 0);
+print(s);
+for (;;) { break; }
+if (true) print("単文の本文");
+foreach (var ch in "あいう") print(ch);
+
+// 演算子
+print(1 < 2 && 2 < 3 || false);
+print(!true);
+print(!(1 > 2));
+print(null ?? "既定値");
+var nn = null;
+nn ??= 7;
+print(nn);
+print(nn++);
+print(nn);
+print(++nn);
+print(--nn);
+print(nn--);
+print(-nn + +nn);
+print(~5);
+print(2 ** 10);
+print([7 % 3, 7 / 2]);
+print([1 << 4, 256 >> 2, 6 & 3, 6 | 3, 6 ^ 3]);
+print(["a" + 1, 1 + "a"]);
+print([1 == 1.0, "a" != "b"]);
+print(3 > 2 ? "yes" : "no");
+
+// 配列と連想配列
+var arr = [1, 2, 3];
+arr[1] = 20;
+arr[^1] += 5;
+arr[0]++;
+print(arr);
+print([...arr, 9]);
+var d = ["a": 1, "b": 2];
+d.c = 3;
+d["a"] += 10;
+print([d["a"], d.b, d.c]);
+
+// メンバーと null 条件演算子
+var none = null;
+print(none?.Length);
+print(none?.ToString());
+print("abc"?.Length);
+
+// 型
+print([1 is number, "s" is string, null is number?]);
+print(typeof(arr));
+print("12" as number);
+var e2 = enum { North, South };
+print(e2.South);
+number typed = 3;
+typed += 1;
+print(typed);
+
+// switch
+#fall_through disable
+switch ("b") {
+    case "a":
+        print("a");
+        break;
+    case "b":
+    case "c":
+        print("b または c");
+        break;
+    default:
+        print("その他");
+        break;
+}
+for (var m = 0; m < 3; m++) {
+    switch (m) {
+        case 1:
+            continue;
+        default:
+            print("m=" + m);
+            break;
+    }
+}
+
+// 例外
+function thrower(kind) {
+    if (kind == 1) throw "文字列";
+    if (kind == 2) throw ("コード付き", 300);
+    return "例外なし";
+}
+for (var t = 0; t < 3; t++) {
+    try {
+        print(thrower(t));
+    } catch (ex) when (ex.ErrorCode == 300) {
+        print("コード: " + ex.ErrorCode);
+    } catch (ex) {
+        print("捕捉: " + ex.Message);
+    } finally {
+        print("finally " + t);
+    }
+}
+function nested() {
+    try {
+        try { throw "内側"; } finally { print("内側の finally"); }
+    } catch (ex) {
+        return "外側で捕捉: " + ex.Message;
+    }
+}
+print(nested());
+try { "abc".NoSuchMethod(); } catch (ex) { print(ex.Error); }
+try { var locked = 1; locked = "s"; } catch (ex) { print(ex.Error); }
+
+// 関数の引数
+function defaults(a, b = a * 2, c = b + 1) { return [a, b, c]; }
+print(defaults(1));
+print(defaults(1, 5));
+print(defaults(c: 0, a: 2));
+function counter(ref x) { x++; }
+var cnt = 0;
+counter(ref cnt);
+counter(ref cnt);
+print(cnt);
+function spread(a, b, c) { return a + b + c; }
+print(spread(...[1, 2, 3]));
+function contract(x) requires(x > 0) ensures(return > x) { return x + 1; }
+print(contract(1));
+
+// クラス
+class Base {
+    var v = 1;
+    Base(x = 1) { v = x; }
+    virtual function Name() { return "Base"; }
+    function Describe() { return Name() + "(" + v + ")"; }
+    function Adder() { return n => n + v; }
+}
+class Derived : Base {
+    var w = v + 5;
+    override function Name() { return "Derived"; }
+    function Sum() { return v + w + this.v; }
+}
+var bi = new Base(3);
+print(bi.Describe());
+print(bi.Adder()(10));
+var di = new Derived();
+print([di.Describe(), di.Sum()]);
+di.v += 10;
+di.v++;
+print(di.v);
+counter(ref di.v);
+print(di.v);
+function makeLocalClass() {
+    var captured = "captured";
+    class Local {
+        var name = "field";
+        function Show() { return name + ":" + captured; }
+    }
+    return new Local();
+}
+print(makeLocalClass().Show());
+
+// 名前空間と using
+namespace Shapes {
+    public function Area(w, h) { return w * h; }
+    class Rect { var w = 2; var h = 3; function Area() { return w * h; } }
+}
+print(Shapes.Area(2, 5));
+print(new Shapes.Rect().Area());
+{
+    using Shapes;
+    print(Area(3, 3));
+}
+
+// command 関数
+command function say(text) { print("> " + text); }
+say "丸括弧なし";

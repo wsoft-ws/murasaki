@@ -25,6 +25,24 @@ public sealed class ScriptSettings
     public bool Nullable { get; set; }
 
     public ScriptSettings Clone() => (ScriptSettings)MemberwiseClone();
+
+    /// <summary>設定をビットフラグに変換します (コンパイル済みコードへの埋め込み用)</summary>
+    public int ToFlags()
+        => (UnneedVarKeyword ? 1 : 0) | (TypeInference ? 2 : 0) | (FallThrough ? 4 : 0) | (CheckBreakWhenEndCaseBlock ? 8 : 0)
+         | (EnableUsing ? 16 : 0) | (EnableImport ? 32 : 0) | (EnableInclude ? 64 : 0) | (Nullable ? 128 : 0);
+
+    /// <summary>ビットフラグから設定を復元します</summary>
+    public static ScriptSettings FromFlags(int flags) => new()
+    {
+        UnneedVarKeyword = (flags & 1) != 0,
+        TypeInference = (flags & 2) != 0,
+        FallThrough = (flags & 4) != 0,
+        CheckBreakWhenEndCaseBlock = (flags & 8) != 0,
+        EnableUsing = (flags & 16) != 0,
+        EnableImport = (flags & 32) != 0,
+        EnableInclude = (flags & 64) != 0,
+        Nullable = (flags & 128) != 0,
+    };
 }
 
 /// <summary>
@@ -36,13 +54,22 @@ public sealed class AliceNamespace
 
     public string Name { get; }
 
-    public Dictionary<string, Variable> Members { get; } = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Variable> m_members = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>メンバーの一覧 (変更するには <see cref="Set"/> を使用します)</summary>
+    public IReadOnlyDictionary<string, Variable> Members => m_members;
+
+    public void Set(string name, Variable variable)
+    {
+        m_members[name] = variable;
+        Scope.BumpEpoch();
+    }
 
     public void Define(string name, AliceValue value, bool @readonly = true)
-        => Members[name] = new Variable(value) { Readonly = @readonly };
+        => Set(name, new Variable(value) { Readonly = @readonly });
 
     public void DefineFunction(ICallable function)
-        => Members[function.Name] = new Variable(new DelegateValue(function)) { Readonly = true, IsFunction = true };
+        => Set(function.Name, new Variable(new DelegateValue(function)) { Readonly = true, IsFunction = true });
 
     public override string ToString() => Name;
 }
@@ -60,8 +87,20 @@ public sealed class Scope
         Namespace = parent?.Namespace;
         Instance = parent?.Instance;
         Class = parent?.Class;
-        Function = parent?.Function;
+        NoCache = parent?.NoCache ?? false;
     }
+
+    private static int s_epoch;
+
+    /// <summary>
+    /// 名前の定義状況が変化するたびに増加する値。コンパイル済みコードの名前解決キャッシュの検証に使用します。
+    /// </summary>
+    public static int Epoch => Volatile.Read(ref s_epoch);
+
+    internal static void BumpEpoch() => Interlocked.Increment(ref s_epoch);
+
+    /// <summary>このスコープ (と子孫) での名前解決の結果をキャッシュしてはならないかどうか</summary>
+    public bool NoCache { get; init; }
 
     public Scope? Parent { get; }
 
@@ -79,17 +118,21 @@ public sealed class Scope
     /// <summary>メソッドを定義したクラス</summary>
     public ClassDefinition? Class { get; set; }
 
-    /// <summary>実行中の関数</summary>
-    public UserFunction? Function { get; set; }
-
     /// <summary>このスコープより外側のスコープよりも、インスタンスのメンバーを優先して検索するかどうか</summary>
     public bool IsInstanceBoundary { get; set; }
 
-    /// <summary>このスコープで宣言されたものを格納する名前空間 (namespace ブロックの中の場合)</summary>
-    public AliceNamespace? NamespaceTarget { get; set; }
+    private AliceNamespace? m_namespaceTarget;
 
-    /// <summary>事後条件 (ensures) の評価中の場合、関数の戻り値</summary>
-    public AliceValue? ReturnValue { get; set; }
+    /// <summary>このスコープで宣言されたものを格納する名前空間 (namespace ブロックの中の場合)</summary>
+    public AliceNamespace? NamespaceTarget
+    {
+        get => m_namespaceTarget;
+        set
+        {
+            m_namespaceTarget = value;
+            BumpEpoch();
+        }
+    }
 
     private Dictionary<string, Variable>? m_variables;
     private List<AliceNamespace>? m_usings;
@@ -105,6 +148,7 @@ public sealed class Scope
     {
         m_usings ??= new List<AliceNamespace>();
         if (!m_usings.Contains(ns)) m_usings.Add(ns);
+        BumpEpoch();
     }
 
     public bool TryGetLocal(string name, out Variable variable)
@@ -121,9 +165,14 @@ public sealed class Scope
     {
         m_variables ??= new Dictionary<string, Variable>(StringComparer.OrdinalIgnoreCase);
         m_variables[name] = variable;
+        BumpEpoch();
     }
 
-    public bool Remove(string name) => m_variables?.Remove(name) ?? false;
+    public bool Remove(string name)
+    {
+        BumpEpoch();
+        return m_variables?.Remove(name) ?? false;
+    }
 
     /// <summary>
     /// スコープチェーンをたどって変数を検索します (using した名前空間・インスタンスのメンバーを含む)

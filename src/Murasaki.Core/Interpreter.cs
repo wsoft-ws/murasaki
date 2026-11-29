@@ -1,5 +1,6 @@
 using System.Text;
 using Murasaki.Ast;
+using Murasaki.Compiler;
 using Murasaki.Library;
 using Murasaki.Parsing;
 using Murasaki.Runtime;
@@ -7,7 +8,8 @@ using Murasaki.Runtime;
 namespace Murasaki;
 
 /// <summary>
-/// murasaki の AliceScript インタプリタ
+/// murasaki の AliceScript 処理系。
+/// スクリプトは .NET の IL にコンパイルしてから実行します。
 /// </summary>
 /// <example>
 /// <code>
@@ -40,7 +42,6 @@ public sealed class Interpreter
         Output = options.Output ?? Console.Out;
         ErrorOutput = options.ErrorOutput ?? Console.Error;
         Input = options.Input ?? Console.In;
-        Evaluator = new Evaluator(this);
         GlobalNamespace = GetOrCreateNamespace("Alice");
         GlobalScope = new Scope(null, new ScriptSettings());
         GlobalScope.AddUsing(GlobalNamespace);
@@ -61,7 +62,13 @@ public sealed class Interpreter
     /// <summary>スクリプトに渡されたコマンドライン引数</summary>
     public IReadOnlyList<string> ScriptArguments { get; set; } = Array.Empty<string>();
 
-    public Evaluator Evaluator { get; }
+    internal List<StackFrame> CallStackList { get; } = new();
+
+    /// <summary>実行中の AliceScript の関数の呼び出し履歴</summary>
+    public IReadOnlyList<StackFrame> CallStack => CallStackList;
+
+    /// <summary>関数呼び出しの深さの上限</summary>
+    public int MaxCallDepth { get; set; } = 2000;
 
     /// <summary>グローバルスコープ</summary>
     public Scope GlobalScope { get; }
@@ -85,17 +92,17 @@ public sealed class Interpreter
     // 実行
     // =================================================================
 
-    /// <summary>ソースコードを実行します</summary>
+    /// <summary>ソースコードをコンパイルして実行します</summary>
     /// <param name="code">AliceScript のソースコード</param>
     /// <param name="fileName">エラーメッセージに表示するファイル名</param>
     /// <returns>最後に評価した式の値、または return で返された値</returns>
     public AliceValue Execute(string code, string fileName = "")
     {
         var parsed = ScriptParser.Parse(code, fileName, GlobalScope.Settings);
-        return Run(parsed, GlobalScope, applySettings: true);
+        return Run(parsed, GlobalScope);
     }
 
-    /// <summary>ファイルを読み込んで実行します</summary>
+    /// <summary>ファイルを読み込み、コンパイルして実行します</summary>
     public AliceValue ExecuteFile(string path)
     {
         string fullPath = Path.GetFullPath(path);
@@ -106,7 +113,7 @@ public sealed class Interpreter
         GlobalScope.File = fullPath;
         try
         {
-            return Run(parsed, GlobalScope, applySettings: true);
+            return Run(parsed, GlobalScope);
         }
         finally
         {
@@ -118,7 +125,46 @@ public sealed class Interpreter
     public AliceValue Evaluate(string expression)
     {
         var expr = ScriptParser.ParseExpression(expression, string.Empty, 1, 0);
-        return WithCurrent(() => Evaluator.Evaluate(expr, GlobalScope));
+        var parsed = new ParsedScript
+        {
+            FileName = string.Empty,
+            Statements = new Statement[] { new ReturnStatement { Value = expr, Span = expr.Span } },
+            Settings = GlobalScope.Settings.Clone(),
+            Messages = Array.Empty<string>(),
+        };
+        var previous = GlobalScope.Settings;
+        try
+        {
+            return Run(parsed, GlobalScope);
+        }
+        finally
+        {
+            GlobalScope.Settings = previous;
+        }
+    }
+
+    /// <summary>
+    /// コンパイル済みのスクリプトを実行します (コンパイルして保存したスクリプトから使用されます)
+    /// </summary>
+    /// <param name="body">スクリプトのトップレベル</param>
+    /// <param name="sourcePath">コンパイル元のスクリプトのファイルの場所 (include の基準になります)</param>
+    public AliceValue RunCompiled(CompiledBody body, string? sourcePath = null)
+    {
+        var previous = GlobalScope.File;
+        if (!string.IsNullOrEmpty(sourcePath))
+        {
+            string fullPath = Path.GetFullPath(sourcePath);
+            GlobalScope.File = fullPath;
+            m_imported.Add(fullPath);
+        }
+        try
+        {
+            return WithCurrent(() => body(new Frame(this, GlobalScope)));
+        }
+        finally
+        {
+            GlobalScope.File = previous;
+        }
     }
 
     /// <summary>AliceScript で定義された関数を呼び出します</summary>
@@ -136,17 +182,11 @@ public sealed class Interpreter
         return WithCurrent(() => d.Invoke(this, new CallArguments(values)));
     }
 
-    private AliceValue Run(ParsedScript parsed, Scope scope, bool applySettings)
+    /// <summary>スクリプトを IL にコンパイルし、指定したスコープで実行します</summary>
+    private AliceValue Run(ParsedScript parsed, Scope scope)
     {
-        if (applySettings)
-        {
-            scope.Settings = parsed.Settings;
-        }
-        foreach (var message in parsed.Messages)
-        {
-            Output.WriteLine(message);
-        }
-        return WithCurrent(() => Evaluator.ExecuteProgram(parsed.Statements, scope));
+        var body = WithCurrent(() => ScriptCompiler.Compile(parsed));
+        return WithCurrent(() => body(new Frame(this, scope)));
     }
 
     private T WithCurrent<T>(Func<T> func)
@@ -179,7 +219,8 @@ public sealed class Interpreter
         _ => new AliceException(ex.Message, ErrorCode.LIBRARY_EXCEPTION, null, ex),
     };
 
-    internal static string ReadSource(string path)
+    /// <summary>スクリプトのファイルを読み込みます (BOM がなければ UTF-8 として読み込みます)</summary>
+    public static string ReadSource(string path)
     {
         if (!File.Exists(path))
         {
@@ -211,15 +252,14 @@ public sealed class Interpreter
         }
         string code = ReadSource(fullPath);
         var parsed = ScriptParser.Parse(code, Path.GetFileName(fullPath), settings);
+        var body = ScriptCompiler.Compile(parsed);
         var root = GlobalScope;
         var previousFile = root.File;
         var previousSettings = root.Settings;
         root.File = fullPath;
-        root.Settings = parsed.Settings;
         try
         {
-            foreach (var message in parsed.Messages) Output.WriteLine(message);
-            return Evaluator.ExecuteProgram(parsed.Statements, root);
+            return body(new Frame(this, root));
         }
         finally
         {
@@ -321,7 +361,7 @@ public sealed class Interpreter
     }
 
     private static bool SameReceiverType(UserFunction a, UserFunction b)
-        => a.Info.Parameters[a.ThisIndex].Type?.DisplayName == b.Info.Parameters[b.ThisIndex].Type?.DisplayName;
+        => a.Template.Parameters[a.ThisIndex].Type?.DisplayName == b.Template.Parameters[b.ThisIndex].Type?.DisplayName;
 
     internal bool TryGetExtension(AliceValue target, string name, out UserFunction function)
     {
@@ -332,13 +372,13 @@ public sealed class Interpreter
             for (int i = list.Count - 1; i >= 0; i--)
             {
                 var fn = list[i];
-                var p = fn.Info.Parameters[fn.ThisIndex];
+                var p = fn.Template.Parameters[fn.ThisIndex];
                 if (p.Type is null)
                 {
                     fallback ??= fn;
                     continue;
                 }
-                if (Evaluator.ResolveType(p.Type, fn.Closure).Matches(target))
+                if (RuntimeOps.ResolveType(this, p.Type, fn.Closure).Matches(target))
                 {
                     function = fn;
                     return true;

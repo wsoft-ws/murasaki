@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <RootNamespace>Murasaki</RootNamespace>
-    <Description>murasaki - The next generation AliceScript interpreter</Description>
+    <Description>murasaki - The next generation AliceScript compiler</Description>
     <!-- ANTLR が生成するコードの警告は抑制します -->
     <NoWarn>$(NoWarn);CS3021;CS8981</NoWarn>
   </PropertyGroup>

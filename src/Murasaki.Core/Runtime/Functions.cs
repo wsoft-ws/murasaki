@@ -3,55 +3,169 @@ using Murasaki.Ast;
 namespace Murasaki.Runtime;
 
 /// <summary>
-/// スクリプトで定義された関数・メソッド・ラムダ式
+/// コンパイル済みの関数本体
 /// </summary>
-public sealed class UserFunction : ICallable
+public delegate AliceValue CompiledBody(Frame frame);
+
+/// <summary>
+/// 関数の引数の情報
+/// </summary>
+public sealed class ParameterSpec
 {
-    public UserFunction(FunctionInfo info, Scope closure, ClassDefinition? ownerClass = null)
+    public required string Name { get; init; }
+    public TypeSpec? Type { get; init; }
+    public bool IsRef { get; init; }
+    public bool IsParams { get; init; }
+    public bool IsThis { get; init; }
+    public bool HasDefault { get; init; }
+}
+
+/// <summary>
+/// コンパイルされた関数の定義 (関数の実体は、これとクロージャを組み合わせて作られます)
+/// </summary>
+public sealed class FunctionTemplate
+{
+    public FunctionTemplate(string name, Modifiers modifiers, TypeSpec? returnType, IReadOnlyList<ParameterSpec> parameters, CompiledBody body, SourceSpan span)
     {
-        Info = info;
-        Closure = closure;
-        OwnerClass = ownerClass;
-        for (int i = 0; i < info.Parameters.Count; i++)
+        Name = name;
+        Modifiers = modifiers;
+        ReturnType = returnType;
+        Parameters = parameters;
+        Body = body;
+        Span = span;
+        for (int i = 0; i < parameters.Count; i++)
         {
-            if (info.Parameters[i].IsThis)
+            if (parameters[i].IsThis)
             {
                 ThisIndex = i;
                 break;
             }
         }
+        RequiredParameterCount = parameters.Count(p => !p.HasDefault && !p.IsParams);
+        IsSimple = parameters.All(p => p.Type is null && !p.IsRef && !p.IsParams && !p.IsThis && !p.HasDefault);
     }
 
-    public FunctionInfo Info { get; }
-
-    /// <summary>関数が定義されたスコープ (クロージャ)</summary>
-    public Scope Closure { get; }
-
-    /// <summary>メソッドの場合、そのメソッドを定義したクラス</summary>
-    public ClassDefinition? OwnerClass { get; }
-
-    public string Name => string.IsNullOrEmpty(Info.Name) ? "<lambda>" : Info.Name;
-
-    public bool IsCommand => Info.Modifiers.HasFlag(Modifiers.Command);
-
-    public bool IsVirtual => Info.Modifiers.HasFlag(Modifiers.Virtual);
-
-    public bool IsOverride => Info.Modifiers.HasFlag(Modifiers.Override);
+    public string Name { get; }
+    public Modifiers Modifiers { get; }
+    public TypeSpec? ReturnType { get; }
+    public IReadOnlyList<ParameterSpec> Parameters { get; }
+    public CompiledBody Body { get; }
+    public SourceSpan Span { get; }
 
     /// <summary>this 修飾子のついた引数の位置 (拡張メソッドでない場合は -1)</summary>
     public int ThisIndex { get; } = -1;
 
+    public int RequiredParameterCount { get; }
+
+    /// <summary>型指定・ref・params・既定値のない引数だけを持つかどうか (引数の束縛の高速化に使用)</summary>
+    internal bool IsSimple { get; }
+
+    /// <summary>呼び出し履歴に積まない関数 (フィールドの初期化など) かどうか</summary>
+    public bool Hidden { get; init; }
+}
+
+/// <summary>
+/// スクリプトで定義された関数・メソッド・ラムダ式
+/// </summary>
+public sealed class UserFunction : ICallable
+{
+    public UserFunction(FunctionTemplate template, Scope closure, Variable?[][]? environments, ClassDefinition? ownerClass = null)
+    {
+        Template = template;
+        Closure = closure;
+        Environments = environments;
+        OwnerClass = ownerClass;
+    }
+
+    public FunctionTemplate Template { get; }
+
+    /// <summary>関数が定義されたスコープ (クロージャ)</summary>
+    public Scope Closure { get; }
+
+    /// <summary>関数が捕捉した、外側の関数の変数の格納場所</summary>
+    public Variable?[][]? Environments { get; }
+
+    /// <summary>メソッドの場合、そのメソッドを定義したクラス</summary>
+    public ClassDefinition? OwnerClass { get; }
+
+    public string Name => string.IsNullOrEmpty(Template.Name) ? "<lambda>" : Template.Name;
+
+    public bool IsCommand => Template.Modifiers.HasFlag(Modifiers.Command);
+
+    public bool IsVirtual => Template.Modifiers.HasFlag(Modifiers.Virtual);
+
+    public bool IsOverride => Template.Modifiers.HasFlag(Modifiers.Override);
+
+    /// <summary>this 修飾子のついた引数の位置 (拡張メソッドでない場合は -1)</summary>
+    public int ThisIndex => Template.ThisIndex;
+
     public bool IsExtensionMethod => ThisIndex >= 0;
 
     /// <summary>extonly 修飾子がつけられ、メソッドとしてのみ呼び出せるかどうか</summary>
-    public bool ExtensionOnly => Info.Modifiers.HasFlag(Modifiers.ExtOnly);
+    public bool ExtensionOnly => Template.Modifiers.HasFlag(Modifiers.ExtOnly);
 
-    public int RequiredParameterCount => Info.Parameters.Count(p => p.Default is null && !p.IsParams);
+    public int RequiredParameterCount => Template.RequiredParameterCount;
+
+    private AliceType?[]? m_parameterTypes;
+    private AliceType? m_returnType;
+
+    /// <summary>引数の型 (初回の呼び出し時に解決します)</summary>
+    internal AliceType?[] GetParameterTypes(Interpreter interpreter)
+    {
+        if (m_parameterTypes is null)
+        {
+            var ps = Template.Parameters;
+            var types = new AliceType?[ps.Count];
+            for (int i = 0; i < ps.Count; i++)
+            {
+                types[i] = ps[i].Type is { } t ? RuntimeOps.ResolveType(interpreter, t, Closure) : null;
+            }
+            m_parameterTypes = types;
+        }
+        return m_parameterTypes;
+    }
+
+    internal AliceType? GetReturnType(Interpreter interpreter)
+    {
+        if (Template.ReturnType is null) return null;
+        return m_returnType ??= RuntimeOps.ResolveType(interpreter, Template.ReturnType, Closure);
+    }
 
     public AliceValue Invoke(Interpreter interpreter, CallArguments args)
-        => interpreter.Evaluator.CallUserFunction(this, args);
+        => RuntimeOps.CallUserFunction(interpreter, this, args);
 
     public override string ToString() => Name;
+}
+
+/// <summary>
+/// コンパイル済みの関数を実行する際の状態
+/// </summary>
+public sealed class Frame
+{
+    public Frame(Interpreter interpreter, Scope scope)
+    {
+        Interpreter = interpreter;
+        Scope = scope;
+    }
+
+    public Interpreter Interpreter { get; }
+
+    /// <summary>名前を動的に解決する際の起点となるスコープ</summary>
+    public Scope Scope { get; }
+
+    /// <summary>実行中の関数 (スクリプトのトップレベルの場合は null)</summary>
+    public UserFunction? Function { get; init; }
+
+    /// <summary>関数に渡された引数</summary>
+    public CallArguments? Arguments { get; init; }
+
+    /// <summary>捕捉した変数の格納場所</summary>
+    public Variable?[][]? Environments { get; init; }
+
+    /// <summary>束縛された引数 (既定値を使用する引数は null)</summary>
+    public Variable?[]? Parameters { get; internal set; }
+
+    internal AliceType?[]? ParameterTypes { get; set; }
 }
 
 /// <summary>
