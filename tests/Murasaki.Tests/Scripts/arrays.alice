@@ -1,0 +1,87 @@
+var a = [5, 3, 8, 1];
+print(a);
+print(a.Length);
+print(a[0] + a[^1]);
+a.Add(9);
+a.Insert(0, 0);
+print(a);
+a.Remove(8);
+a.RemoveAt(0);
+print(a);
+print(a.Contains(3));
+print(a.IndexOf(1));
+a.Sort();
+print(a);
+a.Reverse();
+print(a);
+
+// 範囲外への代入は配列を拡張する
+var b = [];
+b[2] = "c";
+print(b.Length);
+
+// 配列の演算
+print([1, 2] + [3]);
+print([1, 2] + 3);
+print([1, 2, 3] - 2);
+print([1, 2] == [1, 2]);
+
+// 関数型のメソッド
+var nums = [1, 2, 3, 4, 5, 6];
+print(nums.Where(n => n % 2 == 0));
+print(nums.Select(n => n * n));
+print(nums.Sum());
+print(nums.Max() + nums.Min());
+print(nums.Average());
+print(nums.Any(n => n > 5));
+print(nums.All(n => n > 0));
+print(nums.First(n => n > 3));
+print(nums.Find(n => n > 10) ?? "なし");
+print(nums.Skip(2).Take(2));
+print(nums.Aggregate((acc, n) => acc * n));
+print([3, 1, 2].OrderBy());
+print(["bb", "a", "ccc"].OrderBy(s => s.Length));
+print([3, 1, 2].OrderByDescending());
+print([1, 1, 2, 3, 3].Distinct());
+print([1, 2, 3].Union([3, 4]));
+print([1, 2, 3].Intersect([2, 3, 4]));
+print([1, 2, 3].Except([2]));
+print([[1, 2], [3]].SelectMany(x => x));
+print(nums.Join("-"));
+
+// 多次元配列
+var grid = [[1, 2, 3], [4, 5, 6]];
+print(grid[1][2]);
+grid[0][0] = 9;
+print(grid);
+
+// 展開
+var more = [0, ...nums, 7];
+print(more);
+
+// 連想配列 (キーつきの配列)
+var dict = ["apple": 100, "banana": 200];
+dict["cherry"] = 300;
+print(dict["banana"]);
+print(dict.Keys);
+print(dict.ContainsKey("apple"));
+print(dict["none"] ?? "キーがありません");
+var total = 0;
+foreach (var key in dict.Keys) {
+    total += dict[key];
+}
+print(total);
+
+// 配列は参照型
+var x = [1, 2];
+var y = x;
+y.Add(3);
+print(x);
+var z = x.Clone();
+z.Add(4);
+print(x);
+print(z);
+
+// 型の確認
+print([] is array);
+print(nums.Type);

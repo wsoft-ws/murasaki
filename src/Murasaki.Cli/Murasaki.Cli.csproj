@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>murasaki</AssemblyName>
+    <PackageId>Murasaki.Cli</PackageId>
+    <RootNamespace>Murasaki.Cli</RootNamespace>
+    <Description>murasaki - AliceScript のコマンドラインインタプリタ</Description>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Murasaki.Core/Murasaki.Core.csproj" />
+  </ItemGroup>
+
+</Project>

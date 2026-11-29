@@ -1,0 +1,113 @@
+// 関数の定義
+function add(a, b) {
+    return a + b;
+}
+print(add(1, 2));
+
+// 巻き上げ (定義の前に呼び出せる)
+print(later());
+function later() { return "hoisted"; }
+
+// 型指定と既定値
+number function square(number x) { return x * x; }
+print(square(9));
+function greet(name, greeting = "こんにちは") {
+    return $"{greeting}、{name}さん";
+}
+print(greet("太郎"));
+print(greet("花子", "おはよう"));
+print(greet(greeting: "やあ", name: "次郎"));
+
+// 可変長引数
+function sum(params nums) {
+    var total = 0;
+    foreach (var n in nums) { total += n; }
+    return total;
+}
+print(sum());
+print(sum(1, 2, 3, 4, 5));
+var list = [10, 20, 30];
+print(sum(...list));
+
+// 参照渡し
+function swap(ref x, ref y) {
+    var t = x;
+    x = y;
+    y = t;
+}
+var p = "左";
+var q = "右";
+swap(ref p, ref q);
+print(p + q);
+
+// 再帰
+function fact(n) { return n <= 1 ? 1 : n * fact(n - 1); }
+print(fact(10));
+function fib(n) { if (n < 2) { return n; } return fib(n - 1) + fib(n - 2); }
+print(fib(15));
+
+// 契約 (事前条件・事後条件)
+function safeDiv(a, b) requires(b != 0) ensures(return * b == a) {
+    return a / b;
+}
+print(safeDiv(10, 4));
+
+// 丸括弧なしで呼び出せる command 関数
+command function shout(text) {
+    print(text.ToUpper() + "!");
+}
+shout "hello";
+
+// 拡張メソッド
+function Double(this number x) { return x * 2; }
+function Exclaim(this string s, count = 1) { return s + "!".Repeat(count); }
+print(21.Double());
+print("すごい".Exclaim(3));
+extonly function Shout(this string s) { return s.ToUpper(); }
+print("quiet".Shout());
+
+// ラムダ式とデリゲート
+var mul = (x, y) => x * y;
+print(mul(6, 7));
+var noArgs = () => "引数なし";
+print(noArgs());
+var single = x => x + 1;
+print(single(1));
+var block = (x) => {
+    var y = x * 10;
+    return y + 1;
+};
+print(block(4));
+var anon = delegate (a) { return a * 3; };
+print(anon(5));
+print(anon.Invoke(6));
+
+// 高階関数とクロージャ
+function apply(f, v) { return f(v); }
+print(apply(x => x * x, 12));
+function makeCounter() {
+    var count = 0;
+    return () => {
+        count++;
+        return count;
+    };
+}
+var c1 = makeCounter();
+var c2 = makeCounter();
+c1();
+c1();
+print(c1());
+print(c2());
+
+// マルチキャストデリゲート
+var log = [];
+var handler = (x) => { log.Add("A" + x); };
+handler += (x) => { log.Add("B" + x); };
+handler(1);
+print(log);
+print(handler.Length);
+
+// 関数を値として扱う
+var f = add;
+print(f(100, 1));
+print(nameof(add));

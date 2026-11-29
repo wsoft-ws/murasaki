@@ -1,0 +1,45 @@
+// murasaki samples/bank.alice - クラス・例外・契約プログラミングの例
+class Account {
+    readonly var owner = "";
+    number balance = 0;
+    var history = [];
+
+    Account(name, initial = 0) {
+        owner = name;
+        balance = initial;
+    }
+
+    function Deposit(number amount) requires(amount > 0) {
+        balance += amount;
+        history.Add($"+{amount}");
+    }
+
+    function Withdraw(number amount) requires(amount > 0) {
+        if (amount > balance) {
+            throw("残高が不足しています", 1001);
+        }
+        balance -= amount;
+        history.Add($"-{amount}");
+    }
+
+    function ToString() {
+        return $"{owner}: {balance}円 {history}";
+    }
+}
+
+var acc = new Account("アリス", 1000);
+acc.Deposit(500);
+acc.Withdraw(300);
+print(acc);
+
+try {
+    acc.Withdraw(10000);
+} catch (e) when (e.ErrorCode == 1001) {
+    print("エラー: " + e.Message);
+}
+
+try {
+    acc.Deposit(-1);
+} catch (e) {
+    print($"{e.Error}: {e.Message}");
+}

@@ -1,0 +1,132 @@
+// クラスの定義
+class Point {
+    number x = 0;
+    number y = 0;
+
+    Point(px, py) {
+        x = px;
+        y = py;
+    }
+
+    function Length() {
+        return Alice.Math.Math_Sqrt(x * x + y * y);
+    }
+
+    function Add(other) {
+        return new Point(x + other.x, y + other.y);
+    }
+
+    function ToString() {
+        return $"({x}, {y})";
+    }
+}
+
+var p = new Point(3, 4);
+print(p.Length());
+print(p);
+print(p.Add(new Point(1, 1)));
+p.x = 6;
+p.y = 8;
+print(p.Length());
+print(p is Point);
+print(p.Type.Name);
+
+// 継承と仮想メソッド
+class Animal {
+    var name = "";
+    var sound = "...";
+
+    Animal(n) {
+        name = n;
+    }
+
+    virtual function Speak() {
+        return $"{name}「{sound}」";
+    }
+
+    function Introduce() {
+        return "私は" + this.Speak();
+    }
+}
+
+class Dog : Animal {
+    var sound = "ワン";
+}
+
+class Cat : Animal {
+    override function Speak() {
+        return name + "はそっぽを向いた";
+    }
+}
+
+var animals = [new Animal("なにか"), new Dog("ポチ"), new Cat("タマ")];
+foreach (var a in animals) {
+    print(a.Introduce());
+}
+print(animals[1] is Animal);
+print(animals[1] is Cat);
+
+// コンストラクタの既定値と、フィールドの初期化
+class Counter {
+    var count = 0;
+    var step = 1;
+
+    Counter(start = 0, s = 1) {
+        count = start;
+        step = s;
+    }
+
+    function Next() {
+        count += step;
+        return count;
+    }
+}
+var c = new Counter();
+c.Next();
+print(c.Next());
+var c10 = new Counter(100, 10);
+print(c10.Next());
+
+// メソッドをデリゲートとして取り出す
+var next = c10.Next;
+next();
+print(c10.count);
+
+// 読み取り専用フィールド
+class Config {
+    readonly var name = "default";
+    Config(n) { name = n; }
+}
+var cfg = new Config("custom");
+print(cfg.name);
+try {
+    cfg.name = "changed";
+} catch (e) {
+    print("読み取り専用: " + e.Error);
+}
+
+// 演算子の定義
+class Vec {
+    var x = 0;
+    var y = 0;
+    Vec(a, b) { x = a; y = b; }
+    function operator_add(o) { return new Vec(x + o.x, y + o.y); }
+    function Equals(o) { return o is Vec && x == o.x && y == o.y; }
+    function ToString() { return $"Vec({x}, {y})"; }
+}
+var v = new Vec(1, 2) + new Vec(3, 4);
+print(v);
+print(v == new Vec(4, 6));
+var acc = new Vec(0, 0);
+acc += new Vec(1, 1);
+print(acc);
+
+// 列挙型
+enum Color { Red, Green, Blue = 10, Yellow }
+print(Color.Red);
+print(Color.Green);
+print(Color.Yellow);
+print(Color.GetName(10));
+print(Color.GetNames());
+var dir = enum { North, South };
+print(dir.South);

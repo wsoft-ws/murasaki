@@ -1,0 +1,6 @@
+// murasaki samples/hello.alice
+print("Hello, World!");
+
+write("あなたの名前は？ ");
+var name = read();
+print($"こんにちは、{name}さん！");
