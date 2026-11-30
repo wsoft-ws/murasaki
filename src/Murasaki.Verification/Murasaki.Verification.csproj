@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Murasaki.Verification</RootNamespace>
+    <Description>murasaki - SMT ソルバー (Z3) による AliceScript の静的検証</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Z3" Version="4.11.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Murasaki.Core/Murasaki.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Murasaki.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../Murasaki.Core/Murasaki.Core.csproj" />
+    <ProjectReference Include="../Murasaki.Verification/Murasaki.Verification.csproj" />
   </ItemGroup>
 
 </Project>

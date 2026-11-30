@@ -17,6 +17,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../../src/Murasaki.Core/Murasaki.Core.csproj" />
+    <ProjectReference Include="../../src/Murasaki.Verification/Murasaki.Verification.csproj" />
   </ItemGroup>
 
   <!-- スクリプトテスト: Scripts/*.alice を実行し、同名の .out ファイルと出力を比較します -->

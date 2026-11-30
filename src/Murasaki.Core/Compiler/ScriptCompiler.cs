@@ -45,7 +45,7 @@ public static class ScriptCompiler
 
         var binder = new Binder(script.Settings);
         binder.BindUnit(script.Statements, script);
-        var generator = new CodeGen(type, binder, script.FileName, script.Settings, script.Messages);
+        var generator = new CodeGen(type, binder, script.FileName, script.Settings, script.Messages, script.ProvenContracts);
         var run = generator.Generate(script.Statements);
 
         MethodBuilder? main = null;
