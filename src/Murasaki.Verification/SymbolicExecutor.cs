@@ -118,19 +118,22 @@ internal sealed class Obligation
 /// </summary>
 internal sealed class SymbolicExecutor
 {
-    public SymbolicExecutor(ValueEncoding encoding, ScriptSettings settings, IReadOnlyList<Statement> program)
+    public SymbolicExecutor(ValueEncoding encoding, ScriptSettings settings, IReadOnlyList<Statement> program, bool allowRedeclaration = false)
     {
         E = encoding;
         m_settings = settings;
+        m_allowRedeclaration = allowRedeclaration;
 
         var all = AstQueries.Descendants(program).ToList();
         m_allFunctions = all.OfType<FunctionInfo>().ToList();
 
-        // トップレベルで定義され、名前が一意で書き換えられない関数は、呼び出し先を静的に決められます
-        var assignedAnywhere = AstQueries.AssignedNames(program);
+        // トップレベルで定義され、名前が一意で書き換えられない関数は、呼び出し先を静的に決められます。
+        // 同じ名前が引数・変数・メソッドなどとしてどこかで使われている場合は、入れ子の関数から
+        // 外側の変数を参照している可能性があるため、静的には決めません
+        var boundElsewhere = AstQueries.BoundNames(program);
         foreach (var group in program.OfType<FunctionDeclaration>().GroupBy(f => f.Function.Name, StringComparer.OrdinalIgnoreCase))
         {
-            if (group.Count() == 1 && !assignedAnywhere.Contains(group.Key))
+            if (group.Count() == 1 && !boundElsewhere.Contains(group.Key))
             {
                 m_topFunctions[group.Key] = group.First().Function;
             }
@@ -152,7 +155,10 @@ internal sealed class SymbolicExecutor
     private readonly Dictionary<string, FunctionInfo> m_topFunctions = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> m_globalVolatile;
     private readonly bool m_codeLoading;
+    private readonly bool m_allowRedeclaration;
     private int m_suppress;
+    /// <summary>契約を適用中の関数 (契約の中で自身を呼び出す場合の無限再帰を防ぎます)</summary>
+    private readonly HashSet<FunctionInfo> m_applying = new(ReferenceEqualityComparer.Instance);
 
     public List<Obligation> Obligations { get; } = new();
 
@@ -237,7 +243,8 @@ internal sealed class SymbolicExecutor
         {
             var es = ret.State;
             es.Scopes = es.Scopes.Take(f.FunctionScope + 1).ToList();
-            f.ReturnValue = ret.Value;
+            // 戻り値はこの地点で計算済みなので、ensures 中で参照しても例外になりません
+            f.ReturnValue = ret.Value with { Ok = E.True };
             foreach (var ens in info.Ensures)
             {
                 var pc0 = es.Pc;
@@ -593,7 +600,14 @@ internal sealed class SymbolicExecutor
         Exec(ws.Body, body, f);
         Assume(s, E.Not(t));
         f.Breakables.RemoveAt(f.Breakables.Count - 1);
-        s.Set(Merge(frame.Breaks.Prepend(s).ToList()));
+        s.Set(Merge(Trimmed(frame.Breaks, s).Prepend(s).ToList()));
+    }
+
+    /// <summary>ループの中から抜けた地点の状態を、ループの外側のスコープの深さに揃えます</summary>
+    private static IEnumerable<State> Trimmed(IEnumerable<State> states, State outer)
+    {
+        int depth = outer.Scopes.Count;
+        return states.Select(x => Trim(x, depth)).ToList();
     }
 
     private void ExecDoWhile(DoWhileStatement dw, State s, FnContext f)
@@ -601,12 +615,14 @@ internal sealed class SymbolicExecutor
         var frame = new LoopFrame();
         f.Breakables.Add(frame);
         Havoc(s, AstQueries.AssignedNames(new Node[] { dw.Condition, dw.Body }));
+        int depth = s.Scopes.Count;
         Exec(dw.Body, s, f);
-        s.Set(Merge(frame.Continues.Prepend(s).ToList()));
+        Trim(s, depth);
+        s.Set(Merge(frame.Continues.Select(x => Trim(x, depth)).Prepend(s).ToList()));
         var c = Eval(dw.Condition, s, f);
         Assume(s, E.Not(E.Truthy(c.V)));
         f.Breakables.RemoveAt(f.Breakables.Count - 1);
-        s.Set(Merge(frame.Breaks.Prepend(s).ToList()));
+        s.Set(Merge(frame.Breaks.Select(x => Trim(x, depth)).Prepend(s).ToList()));
     }
 
     private void ExecFor(ForStatement fs, State s, FnContext f)
@@ -630,11 +646,11 @@ internal sealed class SymbolicExecutor
         var body = s.Clone();
         Assume(body, t);
         Exec(fs.Body, body, f);
-        var afterBody = Merge(frame.Continues.Prepend(body).ToList());
+        var afterBody = Merge(Trimmed(frame.Continues, s).Prepend(Trim(body, s.Scopes.Count)).ToList());
         foreach (var u in fs.Update) Eval(u, afterBody, f);
         Assume(s, E.Not(t));
         f.Breakables.RemoveAt(f.Breakables.Count - 1);
-        s.Set(Merge(frame.Breaks.Prepend(s).ToList()));
+        s.Set(Merge(Trimmed(frame.Breaks, s).Prepend(s).ToList()));
         s.Scopes.RemoveAt(s.Scopes.Count - 1);
     }
 
@@ -814,6 +830,8 @@ internal sealed class SymbolicExecutor
                 }
             case NewExpression ne:
                 foreach (var a in ne.Arguments) Eval(a.Value, s, f);
+                // コンストラクタはトップレベルの変数を書き換える可能性があります
+                if (f.Info is null) HavocGlobals(s, E.False);
                 return new SymValue(E.Obj(ValueKind.Object), E.False, E.False);
             case FunctionExpression:
                 return new SymValue(E.Obj(ValueKind.Delegate), E.True, E.False);
@@ -1131,12 +1149,53 @@ internal sealed class SymbolicExecutor
         foreach (var a in arguments) values.Add(Eval(a.Value, s, f));
 
         var result = E.Fresh("ret");
-        if (target is not null) ApplyContract(target, arguments, values, result, site, s, f);
+        if (target is not null && m_applying.Add(target))
+        {
+            try
+            {
+                ApplyContract(target, arguments, values, result, site, s, f);
+            }
+            finally
+            {
+                m_applying.Remove(target);
+            }
+        }
 
         // ref 引数で渡した変数は書き換えられる可能性があります
         Havoc(s, arguments.Where(a => a.Kind == ArgumentKind.Ref && a.Value is IdentifierExpression)
             .Select(a => ((IdentifierExpression)a.Value).Name));
+
+        // トップレベルの変数は、呼び出した先 (別のファイルや REPL の以前の行で定義された関数を含みます) から
+        // 書き換えられる可能性があります。print・write に文字列・数値などを渡す場合だけは書き換えられません
+        if (f.Info is null)
+        {
+            BoolExpr keep = E.False;
+            if (callee is IdentifierExpression pid && s_pureOutput.Contains(pid.Name) && s.Lookup(pid.Name) is null && target is null
+                && arguments.All(a => a.Kind == ArgumentKind.Positional))
+            {
+                keep = E.And(values.Select(v => E.Not(E.IsObj(v.V))).ToArray());
+            }
+            HavocGlobals(s, keep);
+        }
         return new SymValue(result, E.False, E.False);
+    }
+
+    private static readonly HashSet<string> s_pureOutput = new(StringComparer.OrdinalIgnoreCase) { "print", "write" };
+
+    /// <summary>トップレベルのすべての変数を、条件 keep が成り立たない場合は任意の値にします</summary>
+    private void HavocGlobals(State s, BoolExpr keep)
+    {
+        if (keep.IsTrue) return;
+        foreach (var scope in s.Scopes)
+        {
+            foreach (var slot in scope.Values)
+            {
+                var fresh = E.Fresh(slot.Name);
+                if (slot.Type is { } rule) Assume(s, rule.May(fresh));
+                slot.Value = E.Ite(keep, slot.Value, fresh);
+                slot.Exact = E.And(keep, slot.Exact);
+            }
+        }
     }
 
     /// <summary>
@@ -1251,7 +1310,9 @@ internal sealed class SymbolicExecutor
 
         // 呼び出し先が引数を書き換えない場合だけ、事後条件を呼び出し元の値で解釈できます
         var paramNames = ps.Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (target.Ensures.Count > 0 && !AstQueries.AssignedNames(target).Overlaps(paramNames))
+        // 再定義 (REPL) や override で後から置き換えられる可能性のある関数の事後条件は仮定しません
+        bool replaceable = m_allowRedeclaration || target.Modifiers.HasFlag(Modifiers.Virtual);
+        if (target.Ensures.Count > 0 && !replaceable && !AstQueries.AssignedNames(target).Overlaps(paramNames))
         {
             calleeCtx.ReturnValue = new SymValue(result, E.True, E.False);
             m_suppress++;

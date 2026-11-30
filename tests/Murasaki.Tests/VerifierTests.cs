@@ -291,4 +291,122 @@ public class VerifierTests
             """);
         Assert.Equal(VerificationStatus.Unknown, Single(results, VerificationKind.Requires, 2).Status);
     }
+
+    // ----------------------------------------------------------------
+    // レビューで見つかった問題の回帰テスト
+    // ----------------------------------------------------------------
+
+    private static VerificationResult EnsuresOf(IReadOnlyList<VerificationResult> results, string function)
+        => Assert.Single(results, r => r.Kind == VerificationKind.Ensures && r.Function == function);
+
+    private static VerificationResult RequiresOf(IReadOnlyList<VerificationResult> results, string function)
+        => Assert.Single(results, r => r.Kind == VerificationKind.Requires && r.Function == function);
+
+    [Fact]
+    public void EnsuresOfReplaceableFunctionIsNotAssumed()
+    {
+        const string code = """
+            function g() ensures(return > 0) { return 1; }
+            function pos(number n) requires(n > 0) { return n; }
+            function f() { return pos(g()); }
+            """;
+        // 通常は呼び出し先 g の事後条件を仮定して、pos の事前条件を証明できます
+        Assert.Equal(VerificationStatus.Proved, RequiresOf(Verify(code).Results, "f").Status);
+
+        // REPL では g が後から再定義される可能性があります
+        var script = ScriptParser.Parse(code, "test.alice");
+        var results = ScriptVerifier.Verify(script, new VerificationOptions { AllowRedeclaration = true });
+        Assert.NotEqual(VerificationStatus.Proved, RequiresOf(results, "f").Status);
+
+        // virtual の関数は override で置き換えられる可能性があります
+        var (virtualResults, _) = Verify("virtual " + code);
+        Assert.NotEqual(VerificationStatus.Proved, RequiresOf(virtualResults, "f").Status);
+    }
+
+    [Fact]
+    public void EnsuresCanUseResultOfCall()
+    {
+        var (results, _) = Verify("""
+            // 戻り値 (メンバーの値) は return の時点で計算済みなので、ensures の中で参照しても例外になりません
+            function len(s) ensures(return is number || !(return is number)) { return s.Length; }
+            """);
+        Assert.Equal(VerificationStatus.Proved, EnsuresOf(results, "len").Status);
+    }
+
+    [Fact]
+    public void CapturedNameIsNotResolvedToTopLevelFunction()
+    {
+        var (results, _) = Verify("""
+            function g() ensures(return > 0) { return 1; }
+            function pos(number n) requires(n > 0) { return n; }
+            function apply(g) {
+                function h() { return pos(g()); }
+                return h();
+            }
+            """);
+        Assert.NotEqual(VerificationStatus.Proved, RequiresOf(results, "h").Status);
+    }
+
+    [Fact]
+    public void CatchVariableIsNotResolvedToTopLevelFunction()
+    {
+        var (results, _) = Verify("""
+            function e() ensures(return > 0) { return 1; }
+            function pos(number n) requires(n > 0) { return n; }
+            function k() {
+                try { } catch (e) {
+                    function q() { return pos(e()); }
+                }
+            }
+            """);
+        Assert.NotEqual(VerificationStatus.Proved, RequiresOf(results, "q").Status);
+    }
+
+    [Fact]
+    public void RecursiveContractDoesNotOverflow()
+    {
+        var (results, _) = Verify("""
+            function ok(n) requires(n <= 0 || ok(n - 1)) { return true; }
+            ok(3);
+            """);
+        Assert.NotEmpty(results);
+    }
+
+    [Fact]
+    public void LoopBodyScopeDoesNotLeakAfterBreak()
+    {
+        var (results, script) = Verify("""
+            function f() ensures(return == 2) {
+                for (;;) {
+                    var t = 2;
+                    if (c()) break;
+                }
+                return t;
+            }
+            """);
+        Assert.NotEqual(VerificationStatus.Proved, EnsuresOf(results, "f").Status);
+        Assert.Empty(script.ProvenContracts);
+    }
+
+    [Fact]
+    public void UnknownCallMayModifyGlobals()
+    {
+        // bump は別のファイルや REPL の以前の行で定義されていて、x を書き換えるかもしれません
+        var (results, _) = Verify("""
+            function pos(number n) requires(n > 0) { return n; }
+            var x = 1;
+            bump();
+            pos(x);
+            """);
+        Assert.NotEqual(VerificationStatus.Proved, Single(results, VerificationKind.Requires, 4).Status);
+
+        // print に数値を渡すだけなら変数は書き換えられません
+        (results, _) = Verify("""
+            function pos(number n) requires(n > 0) { return n; }
+            var x = 1;
+            print(x);
+            pos(x);
+            """);
+        Assert.Equal(VerificationStatus.Proved, Single(results, VerificationKind.Requires, 4).Status);
+    }
 }

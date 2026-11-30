@@ -89,7 +89,7 @@ internal static class Program
         var interpreter = new Interpreter { ScriptArguments = scriptArgs };
         if (verify != VerifyMode.None)
         {
-            interpreter.ScriptParsed = parsed => Verify(parsed, verify);
+            interpreter.ScriptParsed = parsed => Verify(parsed, verify, interpreter.AllowRedeclaration);
         }
 
         if (code is not null)
@@ -111,20 +111,26 @@ internal static class Program
 
     private static int Execute(Func<AliceValue> action) => ScriptHost.Execute(action);
 
-    /// <summary>スクリプトを .NET のアセンブリ (IL) にコンパイルして保存します</summary>
     private enum VerifyMode { None, Warnings, All }
 
     /// <summary>SMT ソルバーでスクリプトを検証し、結果を標準エラー出力に表示します</summary>
-    private static void Verify(ParsedScript parsed, VerifyMode mode)
+    private static void Verify(ParsedScript parsed, VerifyMode mode, bool allowRedeclaration = false)
     {
         IReadOnlyList<VerificationResult> results;
         try
         {
-            results = ScriptVerifier.Verify(parsed);
+            results = ScriptVerifier.Verify(parsed, new VerificationOptions { AllowRedeclaration = allowRedeclaration });
         }
         catch (Exception ex) when (ex is DllNotFoundException or TypeInitializationException or BadImageFormatException)
         {
             Console.Error.WriteLine($"murasaki: SMT ソルバー (Z3) を読み込めないため、検証できませんでした: {ex.Message}");
+            return;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            // 検証は任意の機能なので、失敗してもスクリプトの実行は続けます (途中の証明結果は使いません)
+            parsed.ProvenContracts.Clear();
+            Console.Error.WriteLine($"murasaki: 検証中にエラーが発生したため、検証を中止しました: {ex.GetType().Name}: {ex.Message}");
             return;
         }
         foreach (var r in results)
@@ -151,6 +157,7 @@ internal static class Program
         }
     }
 
+    /// <summary>スクリプトを .NET のアセンブリ (IL) にコンパイルして保存します</summary>
     private static int Compile(string? file, string? code, string output, VerifyMode verify)
     {
         if (file is null && code is null)

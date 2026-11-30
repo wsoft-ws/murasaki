@@ -70,6 +70,12 @@ public sealed class VerificationOptions
     /// <summary>証明が時間切れになった場合に、具体的な値を試して反例を探す時間 (ミリ秒)。0 で探しません。</summary>
     public int CounterexampleSearchMilliseconds { get; init; } = 2000;
 
+    /// <summary>
+    /// 関数の再定義が許可されているかどうか (<see cref="Interpreter.AllowRedeclaration"/>。REPL など)。
+    /// true の場合、後から置き換えられる可能性があるため、呼び出し先の事後条件を仮定しません。
+    /// </summary>
+    public bool AllowRedeclaration { get; init; }
+
     /// <summary>証明された事後条件 (ensures) の実行時のチェックを省略するかどうか</summary>
     public bool ElideProvenContracts { get; init; } = true;
 }
@@ -94,7 +100,7 @@ public static class ScriptVerifier
         options ??= new VerificationOptions();
         using var ctx = new Context(new Dictionary<string, string> { ["model"] = "true" });
         var encoding = new ValueEncoding(ctx);
-        var executor = new SymbolicExecutor(encoding, script.Settings, script.Statements);
+        var executor = new SymbolicExecutor(encoding, script.Settings, script.Statements, options.AllowRedeclaration);
 
         executor.AnalyzeMain(script.Statements);
         var ensures = new List<(Expression Contract, string Function)>();

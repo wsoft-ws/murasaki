@@ -93,12 +93,12 @@ internal static class AstQueries
                 break;
             case TryStatement ts:
                 yield return ts.Body;
-                foreach (var c in ts.Catches)
-                {
-                    if (c.Filter is not null) yield return c.Filter;
-                    yield return c.Body;
-                }
+                foreach (var c in ts.Catches) yield return c;
                 if (ts.Finally is not null) yield return ts.Finally;
+                break;
+            case CatchClause cc:
+                if (cc.Filter is not null) yield return cc.Filter;
+                yield return cc.Body;
                 break;
             case ReturnStatement rs:
                 if (rs.Value is not null) yield return rs.Value;
@@ -225,6 +225,39 @@ internal static class AstQueries
 
     public static HashSet<string> AssignedNames(Node node, bool enterFunctions = true)
         => AssignedNames(new[] { node }, enterFunctions);
+
+    /// <summary>
+    /// 変数として束縛・代入される可能性のある名前 (代入される名前に加えて、引数・クラスのメソッドとフィールドの名前)
+    /// </summary>
+    public static HashSet<string> BoundNames(IEnumerable<Node> nodes)
+    {
+        var names = AssignedNames(nodes);
+        foreach (var n in Descendants(nodes))
+        {
+            switch (n)
+            {
+                case Parameter p:
+                    names.Add(p.Name);
+                    break;
+                case FunctionInfo fi:
+                    foreach (var p in fi.Parameters) names.Add(p.Name);
+                    break;
+                case ClassDeclaration cd:
+                    names.Add(cd.Name);
+                    foreach (var m in cd.Methods)
+                    {
+                        if (!string.IsNullOrEmpty(m.Name)) names.Add(m.Name);
+                    }
+                    break;
+            }
+        }
+        // トップレベル以外で宣言された関数の名前
+        foreach (var fd in Descendants(nodes).OfType<FunctionInfo>().SelectMany(fi => Children(fi)).SelectMany(c => Descendants(c)).OfType<FunctionDeclaration>())
+        {
+            if (!string.IsNullOrEmpty(fd.Function.Name)) names.Add(fd.Function.Name);
+        }
+        return names;
+    }
 
     /// <summary>関数の中に入れ子になった関数 (ラムダ式・ローカル関数) の中で書き換えられる変数の名前を返します</summary>
     public static HashSet<string> AssignedInNestedFunctions(FunctionInfo info)
