@@ -182,9 +182,16 @@ public sealed class Interpreter
         return WithCurrent(() => d.Invoke(this, new CallArguments(values)));
     }
 
+    /// <summary>
+    /// スクリプトを解析した後、コンパイルする前に呼び出されます (include したファイルを含みます)。
+    /// 静的検証などに使用できます。
+    /// </summary>
+    public Action<ParsedScript>? ScriptParsed { get; set; }
+
     /// <summary>スクリプトを IL にコンパイルし、指定したスコープで実行します</summary>
     private AliceValue Run(ParsedScript parsed, Scope scope)
     {
+        ScriptParsed?.Invoke(parsed);
         var body = WithCurrent(() => ScriptCompiler.Compile(parsed));
         return WithCurrent(() => body(new Frame(this, scope)));
     }
@@ -252,6 +259,7 @@ public sealed class Interpreter
         }
         string code = ReadSource(fullPath);
         var parsed = ScriptParser.Parse(code, Path.GetFileName(fullPath), settings);
+        ScriptParsed?.Invoke(parsed);
         var body = ScriptCompiler.Compile(parsed);
         var root = GlobalScope;
         var previousFile = root.File;

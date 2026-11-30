@@ -24,6 +24,7 @@ print($"こんにちは、{name}さん！");
 - `Alice.Math`、`Alice.IO`、`Alice.Regex` などの名前空間に、Losetta 互換の名前で標準ライブラリを提供
 - C# から簡単に組み込める API (`Interpreter.Execute`、`Interpreter.Call`、`RegisterFunction` など。`Execute` もコンパイルして実行します)
 - REPL (対話型実行モード) を搭載
+- SMT ソルバー [Z3](https://github.com/Z3Prover/z3) による契約 (`requires` / `ensures`) と型付きの変数への代入の静的検証 (`murasaki --verify`)
 
 ## 必要なもの
 
@@ -62,6 +63,8 @@ dotnet run --project src/Murasaki.Cli
 | `murasaki -o <out.dll> -e <code>` | 指定したコードを .NET のアセンブリにコンパイルして保存します |
 | `murasaki` | REPL を起動します (標準入力がリダイレクトされている場合は、標準入力をスクリプトとして実行します) |
 | `murasaki -i` | 標準入力がリダイレクトされていても REPL を起動します |
+| `murasaki --verify ...` | 実行・コンパイルの前に契約と型付きの変数への代入を静的に検証し、反例が見つかった項目を警告します ([静的検証](#smt-ソルバーによる静的検証)) |
+| `murasaki --verify-all ...` | `--verify` と同様に検証し、すべての検証項目の結果を表示します |
 | `murasaki -v` | バージョンを表示します |
 
 オプションはスクリプトファイルより前に指定してください (ファイルより後ろの引数はスクリプトに渡されます)。
@@ -92,6 +95,7 @@ src/Murasaki.Core/            言語処理系本体 (ライブラリ)
   Library/                    標準ライブラリ (Alice, Alice.Math, Alice.IO など)
   Hosting/                    コマンドラインから実行するための補助機能
   Interpreter.cs              公開 API
+src/Murasaki.Verification/    SMT ソルバー (Z3) による静的検証 (ライブラリ)
 src/Murasaki.Cli/             コマンドライン (murasaki コマンド)
 tests/Murasaki.Tests/         テスト (xUnit)
   Scripts/                    *.alice を実行し、*.out と出力を比較するスクリプトテスト
@@ -119,6 +123,71 @@ AliceScript は動的型付けの言語のため、値は実行時も `AliceValu
   解決結果は名前を参照する場所ごとにキャッシュされ、名前の定義が変わるまで再利用されます (`NameSite`)。
 - `if`・`while`・`for`・`switch`・`try` などの制御構文は、IL の分岐命令と例外処理ブロックになります。
 - エラーが発生した位置と呼び出し履歴は、関数ごとの例外フィルターで記録します。
+
+## SMT ソルバーによる静的検証
+
+`--verify` を指定すると、スクリプトをコンパイルする前に、SMT ソルバー [Z3](https://github.com/Z3Prover/z3) を用いて次の項目を検証します。
+
+| 検証項目 | 内容 |
+|-|-|
+| 事後条件 (`ensures`) | 関数のすべての `return` で事後条件が成り立つか (事前条件は成り立つものとします) |
+| 事前条件 (`requires`) | 呼び出し元で、トップレベルに定義された関数の事前条件が成り立つか |
+| 引数の型 | 型付きの引数 (`number x` など) に正しい型の値が渡されるか |
+| 代入 | 型付きの変数・`var` の型推論で型が固定された変数・型付きのフィールドに正しい型の値が代入されるか、定数に代入していないか |
+
+```sh
+dotnet run --project src/Murasaki.Cli -- --verify samples/verify.alice
+```
+
+```
+検証警告: verify.alice:17行34列: 関数 `clamp` の事後条件 (ensures): 成り立たない場合があります
+    反例: x = NaN, return = NaN
+検証警告: verify.alice:24行49列: 関数 `safeDiv` の事後条件 (ensures): 成り立たない場合があります
+    反例: a = 7, b = 100, return = 0.07
+検証警告: verify.alice:40行5列: 関数 `positive` の事前条件 (requires): 満たされない場合があります
+    反例: n = -10
+検証警告: verify.alice:48行5列: `number` 型の変数 `total` への代入: 型の異なる値になる場合があります (実行時に TYPE_MISMATCH などのエラーになります)
+    反例: total = "合計"
+検証結果: verify.alice: 証明 11 件、反例あり 4 件、不明 0 件 (実行時のチェックを省略した事後条件 2 件)
+```
+
+検証結果は次の3つのいずれかになります。検証はスクリプトの実行を止めません (警告のみ)。
+
+- **証明**: 常に成り立ちます。副作用のない事後条件は、実行時のチェックを省略してコンパイルします。
+- **反例あり**: 成り立たない入力が見つかりました。反例を表示します。
+- **不明**: 証明も反証もできませんでした。実行時のチェックに任せます。
+
+検証は次の方針で行います (`src/Murasaki.Verification`)。
+
+- 値は代数的データ型 `Num(FP64) | Bool | Str | Null | Obj(種類, id)` で表し、`number` は IEEE 754 の倍精度浮動小数点数として扱います。
+  そのため、丸め誤差・`NaN`・オーバーフローによる違反も見つかります。演算子の意味は実行時 (`Operators`・`RuntimeOps`) と同じです。
+- 関数ごとに記号実行し、`if` などの分岐は経路ごとに追跡します。ループは、ループ内で書き換えられる変数を任意の値にしてから1回だけ解析します。
+- 健全性を優先し、追跡できない値 (組み込み関数の戻り値、オブジェクトのメンバー、他の関数から書き換えられるグローバル変数など) は任意の値として扱います。
+  そのため、「証明」された項目は実行時にも必ず成り立ちますが、正しいコードでも「不明」になることがあります。
+- 他の関数の呼び出しは、呼び出し先の事前条件を検証し、事後条件を仮定して解析します (モジュール単位の検証)。
+  事前条件は、スクリプトの外 (C# の `Interpreter.Call` やデリゲート経由) から呼び出される可能性があるため、証明できても実行時のチェックを省略しません。
+- 浮動小数点数の乗除算を含む条件は証明が時間切れになりやすいため、その場合は具体的な値を代入して反例を探します。
+- 関数の中の項目では、引数を任意の値 (型付きの引数は、その型の任意の値) として扱います。
+  そのため、型のない引数を型付きの変数に代入すると、呼び出し元で正しい型の値を渡していても警告されます。
+
+C# からは `ScriptVerifier.Verify` で検証できます。`Interpreter.ScriptParsed` を使うと、`Execute` などでコンパイルする前に検証できます。
+
+```cs
+using Murasaki.Verification;
+
+var interpreter = new Interpreter();
+interpreter.ScriptParsed = parsed =>
+{
+    foreach (var result in ScriptVerifier.Verify(parsed))
+    {
+        Console.Error.WriteLine(result);
+    }
+};
+interpreter.ExecuteFile("script.alice");
+```
+
+Z3 のネイティブライブラリは NuGet パッケージ `Microsoft.Z3` 4.11.2 に含まれるもの (Windows・Linux・macOS の x64 版) を使用します。
+検証を使わない場合 (`Murasaki.Core` だけを参照する場合) や、`-o` で保存したアセンブリの実行には Z3 は不要です。
 
 ## C# からの利用
 

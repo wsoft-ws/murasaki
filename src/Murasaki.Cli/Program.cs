@@ -3,6 +3,7 @@ using Murasaki.Compiler;
 using Murasaki.Hosting;
 using Murasaki.Parsing;
 using Murasaki.Runtime;
+using Murasaki.Verification;
 
 namespace Murasaki.Cli;
 
@@ -18,6 +19,7 @@ internal static class Program
         string? output = null;
         var scriptArgs = new List<string>();
         bool interactive = false;
+        VerifyMode verify = VerifyMode.None;
 
         for (int i = 0; i < args.Length; i++)
         {
@@ -37,6 +39,12 @@ internal static class Program
                 case "--version":
                     Console.WriteLine($"{Interpreter.ImplementationName} {Interpreter.ImplementationVersion.ToString(3)} (AliceScript {Interpreter.LanguageVersion})");
                     return 0;
+                case "--verify":
+                    verify = VerifyMode.Warnings;
+                    break;
+                case "--verify-all":
+                    verify = VerifyMode.All;
+                    break;
                 case "-i":
                 case "--interactive":
                     interactive = true;
@@ -75,10 +83,14 @@ internal static class Program
 
         if (output is not null)
         {
-            return Compile(file, code, output);
+            return Compile(file, code, output, verify);
         }
 
         var interpreter = new Interpreter { ScriptArguments = scriptArgs };
+        if (verify != VerifyMode.None)
+        {
+            interpreter.ScriptParsed = parsed => Verify(parsed, verify);
+        }
 
         if (code is not null)
         {
@@ -100,7 +112,46 @@ internal static class Program
     private static int Execute(Func<AliceValue> action) => ScriptHost.Execute(action);
 
     /// <summary>スクリプトを .NET のアセンブリ (IL) にコンパイルして保存します</summary>
-    private static int Compile(string? file, string? code, string output)
+    private enum VerifyMode { None, Warnings, All }
+
+    /// <summary>SMT ソルバーでスクリプトを検証し、結果を標準エラー出力に表示します</summary>
+    private static void Verify(ParsedScript parsed, VerifyMode mode)
+    {
+        IReadOnlyList<VerificationResult> results;
+        try
+        {
+            results = ScriptVerifier.Verify(parsed);
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or TypeInitializationException or BadImageFormatException)
+        {
+            Console.Error.WriteLine($"murasaki: SMT ソルバー (Z3) を読み込めないため、検証できませんでした: {ex.Message}");
+            return;
+        }
+        foreach (var r in results)
+        {
+            if (mode == VerifyMode.All || r.Status == VerificationStatus.Refuted)
+            {
+                string label = r.Status switch
+                {
+                    VerificationStatus.Proved => "証明",
+                    VerificationStatus.Refuted => "警告",
+                    _ => "不明",
+                };
+                Console.Error.WriteLine($"検証{label}: {r}{(r.CheckElided ? " (実行時のチェックを省略します)" : "")}");
+            }
+        }
+        if (results.Count > 0)
+        {
+            int proved = results.Count(r => r.Status == VerificationStatus.Proved);
+            int refuted = results.Count(r => r.Status == VerificationStatus.Refuted);
+            int unknown = results.Count - proved - refuted;
+            int elided = results.Count(r => r.CheckElided);
+            string file = string.IsNullOrEmpty(parsed.FileName) ? "" : parsed.FileName + ": ";
+            Console.Error.WriteLine($"検証結果: {file}証明 {proved} 件、反例あり {refuted} 件、不明 {unknown} 件 (実行時のチェックを省略した事後条件 {elided} 件)");
+        }
+    }
+
+    private static int Compile(string? file, string? code, string output, VerifyMode verify)
     {
         if (file is null && code is null)
         {
@@ -119,6 +170,10 @@ internal static class Program
             else
             {
                 parsed = ScriptParser.Parse(code!, "<eval>");
+            }
+            if (verify != VerifyMode.None)
+            {
+                Verify(parsed, verify);
             }
             var written = ScriptCompiler.SaveExecutable(parsed, output, sourcePath);
             Console.WriteLine($"{written[0]} を出力しました。");
@@ -153,6 +208,10 @@ internal static class Program
               murasaki -o <out.dll> -e <code>
                                           スクリプトを .NET のアセンブリにコンパイルして保存します
                                           (dotnet <out.dll> で実行できます)
+              murasaki --verify ...       実行・コンパイルの前に SMT ソルバー (Z3) で契約と型付きの変数への
+                                          代入を検証し、反例が見つかった項目を警告します
+                                          (証明できた ensures は実行時のチェックを省略します)
+              murasaki --verify-all ...   --verify と同様に検証し、すべての検証項目の結果を表示します
               murasaki -i, --interactive  標準入力がリダイレクトされていても REPL を起動します
               murasaki -v, --version      バージョン情報を表示します
               murasaki -h, --help         このヘルプを表示します

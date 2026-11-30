@@ -16,6 +16,12 @@ public sealed class ParsedScript
     public required IReadOnlyList<Statement> Statements { get; init; }
     public required ScriptSettings Settings { get; init; }
     public required IReadOnlyList<string> Messages { get; init; }
+
+    /// <summary>
+    /// 静的検証によって常に成り立つことが証明された契約 (ensures 句の条件式)。
+    /// ここに含まれる条件式は、コンパイル時に実行時のチェックが省略されます。
+    /// </summary>
+    public ISet<Expression> ProvenContracts { get; } = new HashSet<Expression>(ReferenceEqualityComparer.Instance);
 }
 
 /// <summary>

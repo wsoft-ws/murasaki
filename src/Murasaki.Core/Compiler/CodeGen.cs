@@ -16,8 +16,9 @@ namespace Murasaki.Compiler;
 /// </remarks>
 internal sealed partial class CodeGen
 {
-    public CodeGen(TypeBuilder type, Binder binder, string file, ScriptSettings settings, IReadOnlyList<string> messages)
+    public CodeGen(TypeBuilder type, Binder binder, string file, ScriptSettings settings, IReadOnlyList<string> messages, ISet<Expression>? provenContracts = null)
     {
+        m_provenContracts = provenContracts;
         m_type = type;
         m_binder = binder;
         m_file = file;
@@ -26,6 +27,8 @@ internal sealed partial class CodeGen
     }
 
     private readonly TypeBuilder m_type;
+    /// <summary>実行時のチェックを省略する (静的に証明された) 契約</summary>
+    private readonly ISet<Expression>? m_provenContracts;
     private readonly Binder m_binder;
     private readonly string m_file;
     private readonly ScriptSettings m_settings;

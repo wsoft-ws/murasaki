@@ -1,0 +1,51 @@
+// murasaki samples/verify.alice - SMT ソルバーによる静的検証 (murasaki --verify-all samples/verify.alice)
+
+// 事後条件が証明されるので、実行時のチェックが省略されます
+function sign(number x) ensures(return == 1 || return == -1 || return == 0) {
+    if (x > 0) return 1;
+    if (x < 0) return -1;
+    return 0;
+}
+
+// NaN を除けば、絶対値は 0 以上であることが証明されます
+function abs(number x) requires(x == x) ensures(return >= 0) {
+    if (x < 0) return -x;
+    return x;
+}
+
+// 引数が NaN の場合に事後条件が成り立たないことを見つけます
+function clamp(number x) ensures(return >= 0 && return <= 10) {
+    if (x < 0) return 0;
+    if (x > 10) return 10;
+    return x;
+}
+
+// 浮動小数点数の丸め誤差で事後条件が成り立たないことを見つけます
+function safeDiv(a, b) requires(b != 0) ensures(return * b == a) {
+    return a / b;
+}
+
+function positive(number n) requires(n > 0) {
+    return n;
+}
+
+print(sign(-5));
+print(abs(-3));
+print(clamp(42));
+print(positive(10));
+
+var limit = 10;
+limit = limit - 20;
+try {
+    positive(limit);    // 事前条件を満たさないことがコンパイル前に分かります
+} catch (e) {
+    print(e.Error);
+}
+
+number total = 0;
+var label = "合計";
+try {
+    total = label;      // 型付きの変数に文字列を代入しています
+} catch (e) {
+    print(e.Error);
+}

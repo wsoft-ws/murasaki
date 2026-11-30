@@ -165,6 +165,11 @@ internal sealed partial class CodeGen
             ctx.InEnsures = true;
             foreach (var ens in withEnsures.Ensures)
             {
+                if (m_provenContracts?.Contains(ens) == true)
+                {
+                    // 静的検証で常に成り立つことが証明されているため、チェックを省略します
+                    continue;
+                }
                 MarkPosition(ens);
                 var ok = il.DefineLabel();
                 EmitCondition(ens);

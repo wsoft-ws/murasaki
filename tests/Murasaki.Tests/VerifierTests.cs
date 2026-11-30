@@ -1,0 +1,294 @@
+using Murasaki.Ast;
+using Murasaki.Parsing;
+using Murasaki.Runtime;
+using Murasaki.Verification;
+
+namespace Murasaki.Tests;
+
+/// <summary>
+/// SMT ソルバー (Z3) による静的検証のテスト
+/// </summary>
+public class VerifierTests
+{
+    private static (IReadOnlyList<VerificationResult> Results, ParsedScript Script) Verify(string code)
+    {
+        var script = ScriptParser.Parse(code, "test.alice");
+        return (ScriptVerifier.Verify(script), script);
+    }
+
+    private static VerificationResult Single(IReadOnlyList<VerificationResult> results, VerificationKind kind, int line)
+        => Assert.Single(results, r => r.Kind == kind && r.Span.Line == line);
+
+    // ----------------------------------------------------------------
+    // 事後条件 (ensures)
+    // ----------------------------------------------------------------
+
+    [Fact]
+    public void ProvedEnsuresIsElided()
+    {
+        var (results, script) = Verify("""
+            function sign(number x) ensures(return == 1 || return == -1 || return == 0) {
+                if (x > 0) return 1;
+                if (x < 0) return -1;
+                return 0;
+            }
+            """);
+        var r = Single(results, VerificationKind.Ensures, 1);
+        Assert.Equal(VerificationStatus.Proved, r.Status);
+        Assert.True(r.CheckElided);
+        Assert.Single(script.ProvenContracts);
+    }
+
+    [Fact]
+    public void ScriptWithElidedContractStillRuns()
+    {
+        var output = new StringWriter();
+        var interpreter = new Interpreter(new InterpreterOptions { Output = output, ErrorOutput = output });
+        int elided = 0;
+        interpreter.ScriptParsed = parsed => elided += ScriptVerifier.Verify(parsed).Count(r => r.CheckElided);
+        interpreter.Execute("""
+            function abs(number x) requires(x == x) ensures(return >= 0) {
+                if (x < 0) return -x;
+                return x;
+            }
+            print(abs(-3));
+            print(abs(4));
+            """);
+        Assert.Equal(1, elided);
+        Assert.Equal("3\n4\n", output.ToString().ReplaceLineEndings("\n"));
+    }
+
+    [Fact]
+    public void NaNViolatesEnsures()
+    {
+        var (results, script) = Verify("""
+            function clamp(number x) ensures(return >= 0 && return <= 10) {
+                if (x < 0) return 0;
+                if (x > 10) return 10;
+                return x;
+            }
+            """);
+        var r = Single(results, VerificationKind.Ensures, 1);
+        Assert.Equal(VerificationStatus.Refuted, r.Status);
+        Assert.Contains("x = NaN", r.Counterexample);
+        Assert.Empty(script.ProvenContracts);
+    }
+
+    [Fact]
+    public void RoundingErrorViolatesEnsures()
+    {
+        var (results, _) = Verify("""
+            function safeDiv(a, b) requires(b != 0) ensures(return * b == a) {
+                return a / b;
+            }
+            """);
+        var r = Single(results, VerificationKind.Ensures, 1);
+        Assert.Equal(VerificationStatus.Refuted, r.Status);
+        Assert.NotNull(r.Counterexample);
+    }
+
+    [Fact]
+    public void RefutedEnsuresIsStillCheckedAtRuntime()
+    {
+        var output = new StringWriter();
+        var interpreter = new Interpreter(new InterpreterOptions { Output = output, ErrorOutput = output });
+        interpreter.ScriptParsed = parsed => ScriptVerifier.Verify(parsed);
+        var ex = Assert.ThrowsAny<AliceException>(() => interpreter.Execute("""
+            function clamp(number x) ensures(return >= 0 && return <= 10) {
+                if (x < 0) return 0;
+                if (x > 10) return 10;
+                return x;
+            }
+            clamp(0 / 0);
+            """));
+        Assert.Contains("事後条件", ex.Message);
+    }
+
+    // ----------------------------------------------------------------
+    // 呼び出し元での事前条件 (requires) と引数の型
+    // ----------------------------------------------------------------
+
+    [Fact]
+    public void CallSiteRequires()
+    {
+        var (results, _) = Verify("""
+            function positive(number n) requires(n > 0) { return n; }
+            positive(10);
+            var limit = 10;
+            limit = limit - 20;
+            positive(limit);
+            """);
+        Assert.Equal(VerificationStatus.Proved, Single(results, VerificationKind.Requires, 2).Status);
+        var bad = Single(results, VerificationKind.Requires, 5);
+        Assert.Equal(VerificationStatus.Refuted, bad.Status);
+        Assert.Equal("n = -10", bad.Counterexample);
+    }
+
+    [Fact]
+    public void ArgumentType()
+    {
+        var (results, _) = Verify("""
+            function twice(number x) { return x * 2; }
+            twice(1);
+            twice("1");
+            """);
+        Assert.Equal(VerificationStatus.Proved, Single(results, VerificationKind.ArgumentType, 2).Status);
+        Assert.Equal(VerificationStatus.Refuted, Single(results, VerificationKind.ArgumentType, 3).Status);
+    }
+
+    [Fact]
+    public void CallerUsesCalleeEnsures()
+    {
+        var (results, _) = Verify("""
+            function abs(number x) requires(x == x) ensures(return >= 0) {
+                if (x < 0) return -x;
+                return x;
+            }
+            function nonNegative(number n) requires(n >= 0) { return n; }
+            function f(number y) requires(y == y) {
+                return nonNegative(abs(y));
+            }
+            """);
+        var r = Assert.Single(results, r => r.Kind == VerificationKind.Requires && r.Subject.Contains("nonNegative"));
+        Assert.Equal(VerificationStatus.Proved, r.Status);
+    }
+
+    // ----------------------------------------------------------------
+    // 型付きの変数への代入
+    // ----------------------------------------------------------------
+
+    [Fact]
+    public void TypedAssignment()
+    {
+        var (results, _) = Verify("""
+            number total = 0;
+            var label = "合計";
+            total = label;
+            """);
+        Assert.Equal(VerificationStatus.Proved, Single(results, VerificationKind.Assignment, 1).Status);
+        var bad = Single(results, VerificationKind.Assignment, 3);
+        Assert.Equal(VerificationStatus.Refuted, bad.Status);
+        Assert.Equal("total = \"合計\"", bad.Counterexample);
+    }
+
+    [Fact]
+    public void NullableAndInferredTypes()
+    {
+        var (results, _) = Verify("""
+            number? maybe = null;
+            number notNull = null;
+            """);
+        Assert.Equal(VerificationStatus.Proved, Single(results, VerificationKind.Assignment, 1).Status);
+        Assert.Equal(VerificationStatus.Refuted, Single(results, VerificationKind.Assignment, 2).Status);
+
+        (results, _) = Verify("""
+            var inferred = "a";
+            inferred = "b";
+            inferred = 1;
+            """);
+        Assert.Equal(VerificationStatus.Proved, Single(results, VerificationKind.Assignment, 2).Status);
+        Assert.Equal(VerificationStatus.Refuted, Single(results, VerificationKind.Assignment, 3).Status);
+    }
+
+    [Fact]
+    public void CodeAfterCertainErrorIsUnreachable()
+    {
+        // 3行目は必ず例外になるため、4行目には到達しません
+        var (results, _) = Verify("""
+            number total = 0;
+            var label = "合計";
+            total = label;
+            total = "到達しない";
+            """);
+        Assert.Equal(VerificationStatus.Refuted, Single(results, VerificationKind.Assignment, 3).Status);
+        Assert.Equal(VerificationStatus.Proved, Single(results, VerificationKind.Assignment, 4).Status);
+    }
+
+    [Fact]
+    public void BranchesAreTrackedPerPath()
+    {
+        var (results, _) = Verify("""
+            function pick(bool flag) {
+                var v = 0;
+                if (flag) { v = 1; } else { v = 2; }
+                number n = v;
+                return n;
+            }
+            """);
+        Assert.Equal(VerificationStatus.Proved, Single(results, VerificationKind.Assignment, 4).Status);
+    }
+
+    // ----------------------------------------------------------------
+    // 健全性: 証明できないものを「証明された」としないこと
+    // ----------------------------------------------------------------
+
+    [Fact]
+    public void LoopIsNotOverApproximatedAsProved()
+    {
+        var (results, script) = Verify("""
+            function count(number n) requires(n >= 0) ensures(return >= 0) {
+                var i = 0;
+                while (i < n) { i = i + 1; }
+                return i;
+            }
+            """);
+        Assert.NotEqual(VerificationStatus.Proved, Single(results, VerificationKind.Ensures, 1).Status);
+        Assert.Empty(script.ProvenContracts);
+    }
+
+    [Fact]
+    public void GlobalModifiedByFunctionIsNotTracked()
+    {
+        var (results, _) = Verify("""
+            var x = 1;
+            function bump() { x = -1; }
+            function needPositive(number v) requires(v > 0) { return v; }
+            bump();
+            needPositive(x);
+            """);
+        Assert.NotEqual(VerificationStatus.Proved, Single(results, VerificationKind.Requires, 5).Status);
+    }
+
+    [Fact]
+    public void EnsuresOfFunctionReassigningParameterIsNotAssumed()
+    {
+        var (results, _) = Verify("""
+            function next(number x) ensures(return == x) {
+                x = x + 1;
+                return x;
+            }
+            function one(number y) requires(y == 1) { return y; }
+            one(next(1));
+            """);
+        Assert.NotEqual(VerificationStatus.Proved, Single(results, VerificationKind.Requires, 6).Status);
+    }
+
+    [Fact]
+    public void ExceptionInTryIsConsidered()
+    {
+        var (results, script) = Verify("""
+            function h(number x) ensures(return > 0) {
+                var r = 1;
+                try {
+                    r = -1;
+                    unknownFunction();
+                    r = 1;
+                } catch (e) {
+                }
+                return r;
+            }
+            """);
+        Assert.NotEqual(VerificationStatus.Proved, Single(results, VerificationKind.Ensures, 1).Status);
+        Assert.Empty(script.ProvenContracts);
+    }
+
+    [Fact]
+    public void UnknownCallResultDoesNotProduceFalseAlarm()
+    {
+        var (results, _) = Verify("""
+            function needPositive(number v) requires(v > 0) { return v; }
+            needPositive(Alice.Math.Abs(5) + 1);
+            """);
+        Assert.Equal(VerificationStatus.Unknown, Single(results, VerificationKind.Requires, 2).Status);
+    }
+}
