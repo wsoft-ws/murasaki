@@ -5,13 +5,19 @@ namespace Murasaki.Runtime;
 /// </summary>
 public sealed class AliceType : IEquatable<AliceType>
 {
-    private AliceType(string name, ValueKind? kind, ClassDefinition? cls, bool nullable)
+    private AliceType(string name, ValueKind? kind, ClassDefinition? cls, bool nullable, string? nativeName = null)
     {
         Name = name;
         Kind = kind;
         Class = cls;
         Nullable = nullable;
+        NativeName = nativeName;
+        IsAny = kind is null && cls is null && nativeName is null;
+        m_primitiveKind = cls is null && nativeName is null ? kind : null;
     }
+
+    /// <summary>組み込み型 (number, string など) の場合、その種類。値の種類の比較だけで型の検査ができます。</summary>
+    private readonly ValueKind? m_primitiveKind;
 
     /// <summary>型の名前</summary>
     public string Name { get; }
@@ -26,10 +32,10 @@ public sealed class AliceType : IEquatable<AliceType>
     public bool Nullable { get; }
 
     /// <summary>あらゆる値をとる variable 型かどうか</summary>
-    public bool IsAny => Kind is null && Class is null && NativeName is null;
+    public bool IsAny { get; }
 
     /// <summary>組み込みオブジェクト (Exception など) の型名</summary>
-    public string? NativeName { get; private init; }
+    public string? NativeName { get; }
 
     public static readonly AliceType Any = new("variable", null, null, true);
     public static readonly AliceType Number = new("number", ValueKind.Number, null, false);
@@ -46,7 +52,7 @@ public sealed class AliceType : IEquatable<AliceType>
     public static AliceType ForClass(ClassDefinition cls) => new(cls.Name, ValueKind.Object, cls, false);
 
     public static AliceType ForNative(string name, ICallable? constructor = null)
-        => new(name, ValueKind.Object, null, false) { NativeName = name, Constructor = constructor };
+        => new(name, ValueKind.Object, null, false, name) { Constructor = constructor };
 
     /// <summary>組み込みオブジェクトの場合、new 演算子で呼び出されるコンストラクタ</summary>
     public ICallable? Constructor { get; private init; }
@@ -75,12 +81,18 @@ public sealed class AliceType : IEquatable<AliceType>
     };
 
     public AliceType WithNullable(bool nullable)
-        => nullable == Nullable ? this : new AliceType(Name, Kind, Class, nullable) { NativeName = NativeName, Constructor = Constructor };
+        => nullable == Nullable ? this : new AliceType(Name, Kind, Class, nullable, NativeName) { Constructor = Constructor };
 
     /// <summary>値がこの型に適合するかどうかを判定します</summary>
     public bool Matches(AliceValue value)
     {
-        if (value.IsNull)
+        var kind = value.Kind;
+        if (m_primitiveKind == kind && kind is not (ValueKind.Null or ValueKind.Void))
+        {
+            // 頻出する、組み込み型の値の高速パス
+            return true;
+        }
+        if (kind is ValueKind.Null or ValueKind.Void)
         {
             return Nullable || IsAny || Kind == ValueKind.Void;
         }
@@ -96,7 +108,7 @@ public sealed class AliceType : IEquatable<AliceType>
         {
             return value is NativeObject no && string.Equals(no.TypeName, NativeName, StringComparison.OrdinalIgnoreCase);
         }
-        return Kind == value.Kind;
+        return Kind == kind;
     }
 
     public bool Equals(AliceType? other)

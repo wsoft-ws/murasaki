@@ -202,3 +202,7 @@ print(new Shapes.Rect().Area());
 // command 関数
 command function say(text) { print("> " + text); }
 say "丸括弧なし";
+
+// 数値の演算の高速パス
+var nan = 0 / 0;
+print([nan != nan, nan == nan, 1 != 2, 2 != 2, 9 / 2, -7 % 3]);

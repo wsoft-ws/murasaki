@@ -1227,11 +1227,15 @@ public static class RuntimeOps
                 case BinaryOperator.Add: return NumberValue.Of(ln.Value + rn.Value);
                 case BinaryOperator.Subtract: return NumberValue.Of(ln.Value - rn.Value);
                 case BinaryOperator.Multiply: return NumberValue.Of(ln.Value * rn.Value);
+                case BinaryOperator.Divide: return NumberValue.Of(ln.Value / rn.Value);
+                case BinaryOperator.Modulo: return NumberValue.Of(ln.Value % rn.Value);
                 case BinaryOperator.Less: return AliceValue.FromBool(ln.Value < rn.Value);
                 case BinaryOperator.LessEqual: return AliceValue.FromBool(ln.Value <= rn.Value);
                 case BinaryOperator.Greater: return AliceValue.FromBool(ln.Value > rn.Value);
                 case BinaryOperator.GreaterEqual: return AliceValue.FromBool(ln.Value >= rn.Value);
                 case BinaryOperator.Equal: return AliceValue.FromBool(ln.Value == rn.Value);
+                // Operators.Binary (ValueEquals) と同じく double.Equals で比較します (NaN != NaN は false)
+                case BinaryOperator.NotEqual: return AliceValue.FromBool(!ln.Value.Equals(rn.Value));
             }
         }
         if (left is ClassInstance ci && TryUserOperator(interpreter, ci, bop, right, out var userResult))
@@ -1262,15 +1266,21 @@ public static class RuntimeOps
                 case BinaryOperator.Greater: return l.Value > r.Value;
                 case BinaryOperator.GreaterEqual: return l.Value >= r.Value;
                 case BinaryOperator.Equal: return l.Value == r.Value;
+                case BinaryOperator.NotEqual: return !l.Value.Equals(r.Value);
             }
         }
         return Binary(interpreter, op, left, right).AsBool();
     }
 
+    /// <summary>演算子に対応するメソッドの名前 (operator_add など)。演算のたびに文字列を作らないよう、あらかじめ用意します。</summary>
+    private static readonly string[] s_operatorMethodNames = Enum.GetValues<BinaryOperator>()
+        .Select(op => "operator_" + op.ToString().ToLowerInvariant())
+        .ToArray();
+
     // クラスで operator_add のようなメソッドが定義されていれば、演算子として使用します
     private static bool TryUserOperator(Interpreter interpreter, ClassInstance ci, BinaryOperator op, AliceValue right, out AliceValue result)
     {
-        string name = "operator_" + op.ToString().ToLowerInvariant();
+        string name = s_operatorMethodNames[(int)op];
         if (ci.Class.Methods.TryGetValue(name, out var method))
         {
             result = method.Invoke(interpreter, new CallArguments(new[] { right }, ci));

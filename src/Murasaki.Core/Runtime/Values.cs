@@ -26,7 +26,10 @@ public enum ValueKind
 /// </summary>
 public abstract class AliceValue
 {
-    public abstract ValueKind Kind { get; }
+    protected AliceValue(ValueKind kind) => Kind = kind;
+
+    /// <summary>値の種類 (頻繁に参照されるため、仮想呼び出しにならないようフィールドに保持します)</summary>
+    public ValueKind Kind { get; }
 
     public bool IsNull => Kind is ValueKind.Null or ValueKind.Void;
 
@@ -95,8 +98,7 @@ public abstract class AliceValue
 public sealed class NullValue : AliceValue
 {
     public static readonly NullValue Instance = new();
-    private NullValue() { }
-    public override ValueKind Kind => ValueKind.Null;
+    private NullValue() : base(ValueKind.Null) { }
     public override string AsString() => string.Empty;
     public override bool AsBool() => false;
     public override bool ValueEquals(AliceValue other) => other.IsNull;
@@ -109,8 +111,7 @@ public sealed class NullValue : AliceValue
 public sealed class VoidValue : AliceValue
 {
     public static readonly VoidValue Instance = new();
-    private VoidValue() { }
-    public override ValueKind Kind => ValueKind.Void;
+    private VoidValue() : base(ValueKind.Void) { }
     public override string AsString() => string.Empty;
     public override bool AsBool() => false;
     public override bool ValueEquals(AliceValue other) => other.IsNull;
@@ -119,9 +120,8 @@ public sealed class VoidValue : AliceValue
 
 public sealed class NumberValue : AliceValue
 {
-    public NumberValue(double value) => Value = value;
+    public NumberValue(double value) : base(ValueKind.Number) => Value = value;
     public double Value { get; }
-    public override ValueKind Kind => ValueKind.Number;
     public override string AsString() => FormatNumber(Value);
     public override bool AsBool() => Value != 0 && !double.IsNaN(Value);
     public override bool ValueEquals(AliceValue other) => other is NumberValue n && n.Value.Equals(Value);
@@ -150,9 +150,8 @@ public sealed class NumberValue : AliceValue
 public sealed class StringValue : AliceValue
 {
     public static readonly StringValue Empty = new(string.Empty);
-    public StringValue(string value) => Value = value;
+    public StringValue(string value) : base(ValueKind.String) => Value = value;
     public string Value { get; }
-    public override ValueKind Kind => ValueKind.String;
     public override string AsString() => Value;
     public override bool AsBool() => Value.Length > 0;
     public override bool ValueEquals(AliceValue other) => other is StringValue s && string.Equals(s.Value, Value, StringComparison.Ordinal);
@@ -161,9 +160,8 @@ public sealed class StringValue : AliceValue
 
 public sealed class BooleanValue : AliceValue
 {
-    internal BooleanValue(bool value) => Value = value;
+    internal BooleanValue(bool value) : base(ValueKind.Boolean) => Value = value;
     public bool Value { get; }
-    public override ValueKind Kind => ValueKind.Boolean;
     public override string AsString() => Value ? "true" : "false";
     public override bool AsBool() => Value;
     public override bool ValueEquals(AliceValue other) => other is BooleanValue b && b.Value == Value;
@@ -175,9 +173,9 @@ public sealed class BooleanValue : AliceValue
 /// </summary>
 public sealed class ArrayValue : AliceValue
 {
-    public ArrayValue() => Items = new List<AliceValue>();
-    public ArrayValue(IEnumerable<AliceValue> items) => Items = new List<AliceValue>(items);
-    public ArrayValue(List<AliceValue> items, bool share) => Items = share ? items : new List<AliceValue>(items);
+    public ArrayValue() : base(ValueKind.Array) => Items = new List<AliceValue>();
+    public ArrayValue(IEnumerable<AliceValue> items) : base(ValueKind.Array) => Items = new List<AliceValue>(items);
+    public ArrayValue(List<AliceValue> items, bool share) : base(ValueKind.Array) => Items = share ? items : new List<AliceValue>(items);
 
     public List<AliceValue> Items { get; }
 
@@ -187,7 +185,6 @@ public sealed class ArrayValue : AliceValue
     /// <summary>要素の型の制約 (array&lt;number&gt; のような型付き配列の場合)</summary>
     public AliceType? ElementType { get; set; }
 
-    public override ValueKind Kind => ValueKind.Array;
 
     public int Count => Items.Count;
 
@@ -296,9 +293,8 @@ public sealed class ArrayValue : AliceValue
 
 public sealed class BytesValue : AliceValue
 {
-    public BytesValue(byte[] value) => Value = value;
+    public BytesValue(byte[] value) : base(ValueKind.Bytes) => Value = value;
     public byte[] Value { get; }
-    public override ValueKind Kind => ValueKind.Bytes;
     public override string AsString() => Encoding.UTF8.GetString(Value);
     public override bool ValueEquals(AliceValue other) => other is BytesValue b && b.Value.AsSpan().SequenceEqual(Value);
     public override int ValueHashCode()
@@ -314,7 +310,7 @@ public sealed class BytesValue : AliceValue
 /// </summary>
 public sealed class EnumValue : AliceValue
 {
-    public EnumValue(string name, IReadOnlyList<KeyValuePair<string, double>> members)
+    public EnumValue(string name, IReadOnlyList<KeyValuePair<string, double>> members) : base(ValueKind.Enum)
     {
         Name = name;
         Members = members;
@@ -325,7 +321,6 @@ public sealed class EnumValue : AliceValue
 
     public string Name { get; }
     public IReadOnlyList<KeyValuePair<string, double>> Members { get; }
-    public override ValueKind Kind => ValueKind.Enum;
 
     public bool TryGetMember(string name, out double value) => m_map.TryGetValue(name, out value);
 
@@ -337,9 +332,8 @@ public sealed class EnumValue : AliceValue
 /// </summary>
 public sealed class TypeValue : AliceValue
 {
-    public TypeValue(AliceType type) => Type = type;
+    public TypeValue(AliceType type) : base(ValueKind.Type) => Type = type;
     public AliceType Type { get; }
-    public override ValueKind Kind => ValueKind.Type;
     public override string AsString() => Type.Name;
     public override bool ValueEquals(AliceValue other) => other is TypeValue t && t.Type.Equals(Type);
     public override int ValueHashCode() => Type.GetHashCode();
@@ -359,11 +353,10 @@ public interface ICallable
 /// </summary>
 public sealed class DelegateValue : AliceValue
 {
-    public DelegateValue(ICallable function) => Functions = new[] { function };
-    public DelegateValue(IReadOnlyList<ICallable> functions) => Functions = functions;
+    public DelegateValue(ICallable function) : base(ValueKind.Delegate) => Functions = new[] { function };
+    public DelegateValue(IReadOnlyList<ICallable> functions) : base(ValueKind.Delegate) => Functions = functions;
 
     public IReadOnlyList<ICallable> Functions { get; }
-    public override ValueKind Kind => ValueKind.Delegate;
     public string Name => Functions.Count == 0 ? string.Empty : Functions[0].Name;
 
     public AliceValue Invoke(Interpreter interpreter, CallArguments args)
@@ -397,7 +390,7 @@ public sealed class DelegateValue : AliceValue
 /// </summary>
 public abstract class ObjectValue : AliceValue
 {
-    public override ValueKind Kind => ValueKind.Object;
+    protected ObjectValue() : base(ValueKind.Object) { }
 
     /// <summary>このオブジェクトの型名</summary>
     public abstract string TypeName { get; }

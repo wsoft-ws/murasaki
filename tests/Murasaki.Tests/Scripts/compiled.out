@@ -72,3 +72,4 @@ field:captured
 6
 9
 > 丸括弧なし
+[false, false, true, false, 4.5, -1]
