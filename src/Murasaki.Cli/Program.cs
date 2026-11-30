@@ -141,6 +141,7 @@ internal static class Program
                 {
                     VerificationStatus.Proved => "証明",
                     VerificationStatus.Refuted => "警告",
+                    VerificationStatus.Conditional => "注意",
                     _ => "不明",
                 };
                 Console.Error.WriteLine($"検証{label}: {r}{(r.CheckElided ? " (実行時のチェックを省略します)" : "")}");
@@ -150,10 +151,11 @@ internal static class Program
         {
             int proved = results.Count(r => r.Status == VerificationStatus.Proved);
             int refuted = results.Count(r => r.Status == VerificationStatus.Refuted);
-            int unknown = results.Count - proved - refuted;
+            int conditional = results.Count(r => r.Status == VerificationStatus.Conditional);
+            int unknown = results.Count - proved - refuted - conditional;
             int elided = results.Count(r => r.CheckElided);
             string file = string.IsNullOrEmpty(parsed.FileName) ? "" : parsed.FileName + ": ";
-            Console.Error.WriteLine($"検証結果: {file}証明 {proved} 件、反例あり {refuted} 件、不明 {unknown} 件 (実行時のチェックを省略した事後条件 {elided} 件)");
+            Console.Error.WriteLine($"検証結果: {file}証明 {proved} 件、反例あり {refuted} 件、条件付き {conditional} 件、不明 {unknown} 件 (実行時のチェックを省略した事後条件 {elided} 件)");
         }
     }
 

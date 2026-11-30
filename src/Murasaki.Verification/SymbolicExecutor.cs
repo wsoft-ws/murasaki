@@ -109,7 +109,15 @@ internal sealed class Obligation
     /// <summary>証明できた場合に実行時のチェックを省略できる契約</summary>
     public Expression? Contract { get; init; }
     public bool Unsound { get; set; }
+    /// <summary>検証条件を含む関数 (トップレベルの場合は null)</summary>
+    public FunctionInfo? Owner { get; set; }
 }
+
+/// <summary>スクリプト中で関数を呼び出している箇所</summary>
+/// <param name="Caller">呼び出し元の関数 (トップレベルの場合は null)</param>
+/// <param name="Pc">呼び出しに到達する条件 (呼び出し元の引数で表されます)</param>
+/// <param name="Arguments">引数の名前ごとの値と、値が正確に分かる条件</param>
+internal sealed record CallSite(FunctionInfo? Caller, BoolExpr Pc, IReadOnlyDictionary<string, (Expr Value, BoolExpr Exact)> Arguments, SourceSpan Span);
 
 /// <summary>
 /// 抽象構文木を記号実行し、検証条件 (<see cref="Obligation"/>) を集めます。
@@ -139,6 +147,11 @@ internal sealed class SymbolicExecutor
             }
         }
 
+        foreach (var group in program.OfType<ClassDeclaration>().GroupBy(c => c.Name, StringComparer.OrdinalIgnoreCase))
+        {
+            if (group.Count() == 1) m_topClasses[group.Key] = group.First();
+        }
+
         // 関数の中で書き換えられる変数は、トップレベルでは値を追跡しません
         m_globalVolatile = AstQueries.AssignedNames(m_allFunctions);
         // include・import は任意のコードを実行して変数を書き換える可能性があります
@@ -162,6 +175,18 @@ internal sealed class SymbolicExecutor
 
     public List<Obligation> Obligations { get; } = new();
 
+    /// <summary>関数ごとの、スクリプト中の呼び出し箇所</summary>
+    public Dictionary<FunctionInfo, List<CallSite>> CallSites { get; } = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>関数ごとの、解析で使用した引数の値 (反例の入力)</summary>
+    public Dictionary<FunctionInfo, List<(string Name, Expr Value)>> FunctionInputs { get; } = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>解析中の関数 (検証条件の持ち主)</summary>
+    private FunctionInfo? m_owner;
+
+    /// <summary>トップレベルで定義され、名前が一意なクラス</summary>
+    private readonly Dictionary<string, ClassDeclaration> m_topClasses = new(StringComparer.OrdinalIgnoreCase);
+
     // =================================================================
     // 解析の入口
     // =================================================================
@@ -178,6 +203,7 @@ internal sealed class SymbolicExecutor
             PredeclareBlocks = false,
         };
         var s = new State { Pc = E.True, Scopes = { State.NewScope() } };
+        m_owner = null;
         foreach (var st in statements) Exec(st, s, f);
     }
 
@@ -195,6 +221,8 @@ internal sealed class SymbolicExecutor
             PredeclareBlocks = true,
         };
         int firstObligation = Obligations.Count;
+        m_owner = info;
+        FunctionInputs[info] = f.Inputs;
         var s = new State { Pc = E.True };
         if (cls is not null) s.Scopes.Add(FieldScope(cls));
         var scope = State.NewScope();
@@ -275,6 +303,7 @@ internal sealed class SymbolicExecutor
         {
             for (int i = firstObligation; i < Obligations.Count; i++) Obligations[i].Unsound = true;
         }
+        m_owner = null;
     }
 
     /// <summary>解析するすべての関数 (クラスのメソッドを含みます) とそのクラス</summary>
@@ -331,6 +360,7 @@ internal sealed class SymbolicExecutor
     private void AddObligation(Obligation ob)
     {
         if (m_suppress > 0 || ob.Pc.IsFalse) return;
+        ob.Owner = m_owner;
         Obligations.Add(ob);
     }
 
@@ -829,9 +859,25 @@ internal sealed class SymbolicExecutor
                     return new SymValue(E.Obj(ValueKind.Array), ok, E.False);
                 }
             case NewExpression ne:
-                foreach (var a in ne.Arguments) Eval(a.Value, s, f);
-                // コンストラクタはトップレベルの変数を書き換える可能性があります
-                if (f.Info is null) HavocGlobals(s, E.False);
+                {
+                    var values = new List<SymValue>(ne.Arguments.Count);
+                    foreach (var a in ne.Arguments) values.Add(Eval(a.Value, s, f));
+                    var instance = E.Obj(ValueKind.Object);
+                    if (ResolveConstructor(ne) is { } ctor && m_applying.Add(ctor))
+                    {
+                        try
+                        {
+                            ApplyContract(ctor, ne.Arguments, values, instance, ne, s, f);
+                        }
+                        finally
+                        {
+                            m_applying.Remove(ctor);
+                        }
+                    }
+                    // コンストラクタはトップレベルの変数を書き換える可能性があります
+                    if (f.Info is null) HavocGlobals(s, E.False);
+                    return new SymValue(instance, E.False, E.False);
+                }
                 return new SymValue(E.Obj(ValueKind.Object), E.False, E.False);
             case FunctionExpression:
                 return new SymValue(E.Obj(ValueKind.Delegate), E.True, E.False);
@@ -1180,6 +1226,22 @@ internal sealed class SymbolicExecutor
         return new SymValue(result, E.False, E.False);
     }
 
+    /// <summary>new 式で呼び出されるコンストラクタを静的に決めます (決められない場合は null)</summary>
+    private FunctionInfo? ResolveConstructor(NewExpression ne)
+    {
+        if (ne.TypeName.Count != 1 || !m_topClasses.TryGetValue(ne.TypeName[0], out var cls)) return null;
+        if (ne.Arguments.Any(a => a.Kind != ArgumentKind.Positional)) return null;
+        var ctors = cls.Methods.Where(m => string.Equals(m.Name, cls.Name, StringComparison.OrdinalIgnoreCase)).ToList();
+        // 実行時と同じく、引数の数を受け取れる最初のコンストラクタを選びます
+        int n = ne.Arguments.Count;
+        return ctors.FirstOrDefault(c =>
+        {
+            int required = c.Parameters.Count(p => p.Default is null && !p.IsParams);
+            bool hasParams = c.Parameters.Any(p => p.IsParams);
+            return n >= required && (hasParams || n <= c.Parameters.Count);
+        });
+    }
+
     private static readonly HashSet<string> s_pureOutput = new(StringComparer.OrdinalIgnoreCase) { "print", "write" };
 
     /// <summary>トップレベルのすべての変数を、条件 keep が成り立たない場合は任意の値にします</summary>
@@ -1243,6 +1305,7 @@ internal sealed class SymbolicExecutor
             SymValue v;
             if (p.IsParams) v = new SymValue(E.Obj(ValueKind.Array), E.True, E.False);
             else if (bound[i] is { } b) v = b;
+            else if (p.Default is LiteralExpression { Value: var dv } && E.Literal(dv) is { } literal) v = new SymValue(literal, E.True, E.True);
             else if (p.Default is not null) v = new SymValue(E.Fresh(p.Name), E.True, E.False);
             else return; // 引数が足りない (実行時エラー)
 
@@ -1270,6 +1333,13 @@ internal sealed class SymbolicExecutor
             }
             scope[p.Name] = new Slot(p.Name) { Value = v.V, Exact = v.Exact, IsSet = E.True, Type = rule };
             if (!p.IsParams) display.Add((p.Name, v.V));
+        }
+        if (m_suppress == 0)
+        {
+            // 呼び出し箇所を記録します (反例が実際の呼び出しから起きうるかの判定に使います)
+            var args = scope.Values.ToDictionary(x => x.Name, x => (x.Value, x.Exact), StringComparer.OrdinalIgnoreCase);
+            if (!CallSites.TryGetValue(target, out var sites)) CallSites[target] = sites = new List<CallSite>();
+            sites.Add(new CallSite(m_owner, cs.Pc, args, site.Span));
         }
         if (target.Body is not null) Predeclare(target.Body.Statements, scope, f);
 

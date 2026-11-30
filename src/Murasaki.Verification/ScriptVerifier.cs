@@ -28,6 +28,11 @@ public enum VerificationStatus
     Refuted,
     /// <summary>証明も反証もできませんでした (実行時のチェックに任せます)</summary>
     Unknown,
+    /// <summary>
+    /// 関数の引数によっては成り立ちませんが、スクリプト中の呼び出しからは反例に到達しません
+    /// (型のない引数に想定外の型の値が渡された場合など)
+    /// </summary>
+    Conditional,
 }
 
 /// <summary>検証項目ごとの結果</summary>
@@ -53,6 +58,7 @@ public sealed class VerificationResult
         {
             VerificationStatus.Proved => "常に成り立ちます",
             VerificationStatus.Refuted => Problem,
+            VerificationStatus.Conditional => $"スクリプト中の呼び出しからは起きませんが、引数によっては{Problem}",
             _ => "証明も反証もできませんでした (実行時にチェックします)",
         };
         string text = $"{Span}: {Subject}: {head}";
@@ -111,7 +117,7 @@ public static class ScriptVerifier
             foreach (var e in info.Ensures) ensures.Add((e, name));
         }
 
-        var solver = new ObligationSolver(encoding, options);
+        var solver = new ObligationSolver(encoding, options, new Reachability(encoding, executor));
         var results = new List<VerificationResult>();
         var groups = executor.Obligations.GroupBy(o => o.Group, ReferenceOrTupleComparer.Instance).ToDictionary(g => g.Key, g => g.ToList(), ReferenceOrTupleComparer.Instance);
 
@@ -149,7 +155,15 @@ public static class ScriptVerifier
                     counterexample = ce;
                     break;
                 }
-                if (st == VerificationStatus.Unknown) status = VerificationStatus.Unknown;
+                if (st == VerificationStatus.Conditional)
+                {
+                    status = VerificationStatus.Conditional;
+                    counterexample = ce;
+                }
+                else if (st == VerificationStatus.Unknown && status != VerificationStatus.Conditional)
+                {
+                    status = VerificationStatus.Unknown;
+                }
             }
 
             bool elided = false;
@@ -207,10 +221,40 @@ public static class ScriptVerifier
 /// <summary>検証条件を Z3 で解きます</summary>
 internal sealed class ObligationSolver
 {
-    public ObligationSolver(ValueEncoding encoding, VerificationOptions options)
+    public ObligationSolver(ValueEncoding encoding, VerificationOptions options, Reachability reachability)
     {
         E = encoding;
         m_options = options;
+        m_reachability = reachability;
+    }
+
+    private readonly Reachability m_reachability;
+
+    /// <summary>
+    /// 検証条件を解きます。関数の中の検証条件 (事後条件を除きます) で反例が見つかった場合は、
+    /// スクリプト中の呼び出しからその反例に到達できるかを調べ、到達できない場合は Conditional を返します。
+    /// 事後条件は関数がすべての入力に対して約束するものなので、呼び出し元に関係なく反例を報告します。
+    /// </summary>
+    public (VerificationStatus Status, string? Counterexample) Solve(Obligation ob)
+    {
+        var (status, counterexample) = SolveModular(ob);
+        if (status != VerificationStatus.Refuted || ob.Kind == ObligationKind.Ensures || ob.Owner is null || ob.Inputs.Count == 0)
+        {
+            return (status, counterexample);
+        }
+        var reach = m_reachability.Of(ob.Owner);
+        if (!reach.IsFalse)
+        {
+            using var solver = NewSolver(m_options.TimeoutMilliseconds);
+            solver.Assert(ob.Pc, ob.Refute, reach);
+            if (solver.Check() == Status.SATISFIABLE)
+            {
+                string text = Describe(solver.Model, ob);
+                if (m_reachability.SiteOf(ob.Owner, solver.Model) is { } site) text += $" (呼び出し: {site})";
+                return (VerificationStatus.Refuted, text);
+            }
+        }
+        return (VerificationStatus.Conditional, counterexample);
     }
 
     private ValueEncoding E { get; }
@@ -222,9 +266,8 @@ internal sealed class ObligationSolver
         0, 1, -1, 2, 3, 10, 0.5, -2, 0.1, 7, 100, 0.25, -0.5, 1e300, double.NaN, double.PositiveInfinity, double.NegativeInfinity, -0.0, 5e-324,
     };
 
-    public (VerificationStatus Status, string? Counterexample) Solve(Obligation ob)
+    private (VerificationStatus Status, string? Counterexample) SolveModular(Obligation ob)
     {
-        var ctx = E.Ctx;
         // 1. 証明: Pc ∧ ¬Must が充足不能なら、常に成り立ちます
         using (var solver = NewSolver(m_options.TimeoutMilliseconds))
         {
@@ -314,4 +357,58 @@ internal sealed class ObligationSolver
 
     private string Describe(Model model, Obligation ob, Expr[]? from = null, Expr[]? to = null)
         => string.Join(", ", ob.Display.Select(d => $"{d.Name} = {E.Render(model, from is null ? d.Value : d.Value.Substitute(from, to!))}"));
+}
+
+/// <summary>
+/// 関数の引数の値が、スクリプト中の呼び出し (呼び出し元の呼び出し元を含みます) から渡されうる条件を作ります
+/// </summary>
+internal sealed class Reachability
+{
+    public Reachability(ValueEncoding encoding, SymbolicExecutor executor)
+    {
+        E = encoding;
+        m_executor = executor;
+    }
+
+    private ValueEncoding E { get; }
+    private readonly SymbolicExecutor m_executor;
+    private readonly Dictionary<(FunctionInfo, int), BoolExpr> m_cache = new();
+
+    /// <summary>呼び出し元をたどる深さの上限 (再帰呼び出しなど)。上限を超えた経路は到達しないものとします</summary>
+    private const int MaxDepth = 4;
+
+    public BoolExpr Of(FunctionInfo function) => Of(function, 0);
+
+    private BoolExpr Of(FunctionInfo? function, int depth)
+    {
+        if (function is null) return E.True;
+        if (depth > MaxDepth) return E.False;
+        if (m_cache.TryGetValue((function, depth), out var cached)) return cached;
+        BoolExpr result = E.False;
+        if (m_executor.CallSites.TryGetValue(function, out var sites) && m_executor.FunctionInputs.ContainsKey(function))
+        {
+            result = E.Or(sites.Select(site => E.And(site.Pc, Binding(function, site), Of(site.Caller, depth + 1))).ToArray());
+        }
+        m_cache[(function, depth)] = result;
+        return result;
+    }
+
+    /// <summary>関数の引数が、呼び出し箇所で渡された値に等しい条件 (値が正確に分かる場合だけ)</summary>
+    private BoolExpr Binding(FunctionInfo function, CallSite site)
+        => E.And(m_executor.FunctionInputs[function]
+            .Select(input => site.Arguments.TryGetValue(input.Name, out var arg)
+                ? E.And(E.Ctx.MkEq(input.Value, arg.Value), arg.Exact)
+                : E.True)
+            .ToArray());
+
+    /// <summary>モデルで反例に到達する直接の呼び出し箇所</summary>
+    public SourceSpan? SiteOf(FunctionInfo function, Model model)
+    {
+        if (!m_executor.CallSites.TryGetValue(function, out var sites)) return null;
+        foreach (var site in sites)
+        {
+            if (model.Eval(E.And(site.Pc, Binding(function, site)), true).IsTrue) return site.Span;
+        }
+        return null;
+    }
 }

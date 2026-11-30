@@ -409,4 +409,92 @@ public class VerifierTests
             """);
         Assert.Equal(VerificationStatus.Proved, Single(results, VerificationKind.Requires, 4).Status);
     }
+
+    // ----------------------------------------------------------------
+    // 呼び出し箇所を考慮した反例 (Conditional)
+    // ----------------------------------------------------------------
+
+    [Fact]
+    public void UntypedParameterIsConditionalUnlessCalledWithWrongType()
+    {
+        var (results, _) = Verify("""
+            function setTotal(v) { number total = v; return total; }
+            setTotal(1);
+            """);
+        Assert.Equal(VerificationStatus.Conditional, Single(results, VerificationKind.Assignment, 1).Status);
+
+        (results, _) = Verify("""
+            function setTotal(v) { number total = v; return total; }
+            setTotal(1);
+            setTotal("x");
+            """);
+        var r = Single(results, VerificationKind.Assignment, 1);
+        Assert.Equal(VerificationStatus.Refuted, r.Status);
+        Assert.Contains("v = \"x\"", r.Counterexample);
+        Assert.Contains("呼び出し: test.alice:3行", r.Counterexample);
+    }
+
+    [Fact]
+    public void ReachabilityFollowsCallers()
+    {
+        var (results, _) = Verify("""
+            function inner(v) { number t = v; return t; }
+            function outer(w) { return inner(w); }
+            outer("x");
+            """);
+        Assert.Equal(VerificationStatus.Refuted, Single(results, VerificationKind.Assignment, 1).Status);
+
+        (results, _) = Verify("""
+            function inner(v) { number t = v; return t; }
+            function outer(w) { return inner(w); }
+            outer(5);
+            """);
+        Assert.Equal(VerificationStatus.Conditional, Single(results, VerificationKind.Assignment, 1).Status);
+    }
+
+    [Fact]
+    public void InexactArgumentDoesNotMakeRefutation()
+    {
+        // read() の戻り値は分からないので、実際の呼び出しから起きるとは言えません
+        var (results, _) = Verify("""
+            function setTotal(v) { number total = v; return total; }
+            setTotal(read());
+            """);
+        Assert.Equal(VerificationStatus.Conditional, Single(results, VerificationKind.Assignment, 1).Status);
+    }
+
+    [Fact]
+    public void EnsuresIsReportedRegardlessOfCallSites()
+    {
+        var (results, _) = Verify("""
+            function clamp(number x) ensures(return >= 0 && return <= 10) {
+                if (x < 0) return 0;
+                if (x > 10) return 10;
+                return x;
+            }
+            clamp(5);
+            """);
+        Assert.Equal(VerificationStatus.Refuted, EnsuresOf(results, "clamp").Status);
+    }
+
+    [Fact]
+    public void ConstructorCallSites()
+    {
+        const string cls = """
+            class P {
+                number x = 0;
+                P(px) requires(px != 0) { x = px; }
+            }
+
+            """;
+        var (results, _) = Verify(cls + "new P(1);");
+        Assert.Equal(VerificationStatus.Conditional, Single(results, VerificationKind.Assignment, 3).Status);
+        Assert.Equal(VerificationStatus.Proved, Single(results, VerificationKind.Requires, 5).Status);
+
+        (results, _) = Verify(cls + "new P(\"a\");");
+        Assert.Equal(VerificationStatus.Refuted, Single(results, VerificationKind.Assignment, 3).Status);
+
+        (results, _) = Verify(cls + "new P(0);");
+        Assert.Equal(VerificationStatus.Refuted, Single(results, VerificationKind.Requires, 5).Status);
+    }
 }
